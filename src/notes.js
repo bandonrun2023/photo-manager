@@ -257,8 +257,37 @@ async function moveTo(openDir, newMode, newDir, trashFn) {
   return { moved, total: items.length };
 }
 
+
+// 照片重命名后同步笔记文件：改 sidecar 文件名，或改统一文件夹中的 file/path 并视情况重命名 md。
+function renamePhoto(oldPhoto, newPhoto) {
+  if (pathKey(oldPhoto) === pathKey(newPhoto)) return { ok: true, path: newPhoto, md: findMd(oldPhoto) };
+  const md = findMd(oldPhoto);
+  if (!md) return { ok: true, path: newPhoto, md: null };
+  const data = read(oldPhoto);
+  forget(oldPhoto, md);
+  const dest = allocMd(newPhoto);
+  fs.mkdirSync(path.dirname(dest), { recursive: true });
+  const text = render(newPhoto, { tags: data.tags, note: data.note, meta: data.meta });
+  if (pathKey(dest) === pathKey(md)) {
+    fs.writeFileSync(md, text, 'utf8');
+    remember(newPhoto, md);
+    return { ok: true, path: newPhoto, md };
+  }
+  fs.writeFileSync(dest, text, 'utf8');
+  remember(newPhoto, dest);
+  if (fs.existsSync(md) && pathKey(md) !== pathKey(dest)) {
+    try { fs.unlinkSync(md); } catch { /* 旧 md 已写出到 dest，删除失败也不回滚照片 */ }
+    const dir = path.dirname(md);
+    if (path.basename(dir) === SIDE) {
+      try { if (fs.readdirSync(dir).length === 0) fs.rmdirSync(dir); } catch { /* ignore */ }
+    }
+  }
+  return { ok: true, path: newPhoto, md: dest };
+}
+
 module.exports = {
   SIDE, parse, configure, getConfig, pathKey, shortHash, sidecarPath,
   findMd, allocMd, mdPath, read, save, shouldKeep, render,
   listScope, collectTags, countTag, removeTag, planMove, moveTo, displayOf,
+  renamePhoto,
 };

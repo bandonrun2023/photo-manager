@@ -27,9 +27,9 @@ main{flex:1;display:flex;min-height:0}
 .rhead{display:flex;justify-content:space-between;align-items:center}.rhead h3{margin:0}
 .fname{font-weight:700;margin:8px 0;word-break:break-all}.kv{margin:4px 0;font-size:13px;color:#444}#miniPrev{width:100%;max-height:150px;object-fit:contain;background:#222;border-radius:6px;display:none}
 h4{margin:14px 0 6px}.chips{display:flex;flex-wrap:wrap;gap:6px}
-.chip{padding:3px 8px 3px 12px;border-radius:14px;border:1px solid #cfd4dc;background:#f3f4f6;cursor:pointer;font-size:13px;user-select:none;display:inline-flex;align-items:center;gap:2px}.chip.on{background:#2f7cf6;color:#fff;border-color:#2f7cf6}
+.chip{padding:3px 10px;border-radius:14px;border:1px solid #8aa4c8;background:#fff;color:#2a4a7a;cursor:pointer;font-size:13px;user-select:none;display:inline-flex;align-items:center;gap:2px}.chip.on{background:#2f7cf6;color:#fff;border-color:#2f7cf6;padding:3px 8px 3px 12px}
 .chip .x{display:none;border:none;background:transparent;color:inherit;padding:0 2px 0 4px;font-size:13px;line-height:1;border-radius:8px;margin:0}
-.chip:hover .x{display:inline}.chip .x:hover{background:rgba(0,0,0,.15)}
+.chip.on:hover .x{display:inline}.chip .x:hover{background:rgba(0,0,0,.15)}
 .hint{font-size:12px;margin:6px 0 0;line-height:1.4}
 .addtag{display:flex;gap:6px;margin-top:10px}.addtag input{flex:1;min-width:0;padding:6px;border:1px solid #cfd4dc;border-radius:6px}
 textarea{width:100%;height:200px;padding:8px;border:1px solid #cfd4dc;border-radius:6px;font:inherit;resize:vertical}
@@ -42,6 +42,7 @@ textarea{width:100%;height:200px;padding:8px;border:1px solid #cfd4dc;border-rad
 .pager{display:flex;justify-content:center;align-items:center;gap:16px}
 .pm-cluster{background:rgba(47,124,246,.9);color:#fff;border-radius:50%;text-align:center;font-weight:700;border:3px solid rgba(255,255,255,.7);box-shadow:0 1px 6px #0006;display:flex;align-items:center;justify-content:center}
 .opt{display:block;margin:8px 0;line-height:1.5}.set-actions{display:flex;justify-content:flex-end;gap:8px;margin-top:16px}
-#tagMenu{position:fixed;z-index:1100;background:#fff;border:1px solid #cfd4dc;border-radius:8px;box-shadow:0 6px 20px #0003;padding:4px;min-width:180px;display:flex;flex-direction:column}
-#tagMenu[hidden]{display:none}#tagMenu button{border:none;background:transparent;text-align:left;border-radius:4px;padding:8px 12px}
-#tagMenu button:hover{background:#f0f4fb}
+#fileList li input.rename{flex:1;min-width:0;font:inherit;padding:2px 6px;border:1px solid #2f7cf6;border-radius:4px}
+.menu{position:fixed;z-index:1100;background:#fff;border:1px solid #cfd4dc;border-radius:8px;box-shadow:0 6px 20px #0003;padding:4px;min-width:180px;display:flex;flex-direction:column}
+.menu[hidden]{display:none}.menu button{border:none;background:transparent;text-align:left;border-radius:4px;padding:8px 12px}
+.menu button:hover{background:#f0f4fb}#exportBtn{align-self:flex-start}

@@ -9,7 +9,8 @@
   <div class="seg"><button id="vList" class="on">列表视图</button><button id="vMap">地图视图</button></div>
   <div class="right">
     <button id="settingsBtn" title="设置">⚙ 设置</button>
-    <button id="mainBtn" class="primary">导出笔记</button>
+    <button id="pickDirBtn">选择目录</button>
+    <button id="openBtn" class="primary">打开图片</button>
     <span id="curPath" class="path"></span>
   </div>
 </header>
@@ -30,7 +31,7 @@
   </aside>
   <section id="center">
     <div id="listView">
-      <div id="stage"><img id="big" alt=""><div id="empty" class="muted">请点击右上角「选择目录」…</div></div>
+      <div id="stage"><img id="big" alt=""><div id="empty" class="muted">请点击右上角「选择目录」选择照片文件夹…</div></div>
       <div class="nav"><button id="prev">← 上一张 (↑ / Ctrl+←)</button><span id="counter"></span><button id="next">下一张 (↓ / Ctrl+→) →</button></div>
     </div>
     <div id="mapView" hidden><div id="map"></div><div id="mapStatus">尚未扫描</div></div>
@@ -45,7 +46,7 @@
       <div class="kv" id="iCamRow"><b>相机：</b><span id="iCam"></span></div>
       <h4>标签</h4>
       <div id="tagChips" class="chips"></div>
-      <div class="hint muted">点击蓝色标签可取消当前照片的该标签；悬停点 × 或右键可从全部笔记中删除该标签。</div>
+      <div class="hint muted">蓝色标签属于当前照片：点 × 或右键「从这张图片移除」只取消这张照片的标签（若这张照片不再有标签和笔记，对应 md 会移到回收站）。灰色描边标签尚未加到这张照片，点击即可添加。右键「从所有图片删除」会在确认后从全部笔记中移除该标签。</div>
       <div class="addtag"><input id="newTag" placeholder="输入新标签..."><button id="addTag" class="primary">+ 添加</button></div>
       <h4>笔记</h4><textarea id="note" placeholder="在这里写笔记..."></textarea>
       <div id="saved" class="muted"></div>
@@ -68,11 +69,18 @@
     <button id="pickNotesDir">选择文件夹…</button>
   </div>
   <p class="muted">统一文件夹中，文件名为「照片文件名.md」，并在文首用 <code>path</code> 字段记录照片的完整路径。若不同目录有同名照片，会自动加上短哈希后缀以免互相覆盖。</p>
+  <h4>其他</h4>
+  <button id="exportBtn">导出当前文件夹的笔记…</button>
   <div class="set-actions"><button id="setCancel">取消</button><button id="setSave" class="primary">保存</button></div>
 </div></div>
-<div id="tagMenu" hidden>
-  <button id="tmToggle"></button>
-  <button id="tmDelete">删除标签…</button>
+<div id="tagMenu" class="menu" hidden>
+  <button id="tmRemove">从这张图片移除</button>
+  <button id="tmAdd">为当前照片添加</button>
+  <button id="tmDeleteAll">从所有图片删除</button>
+</div>
+<div id="fileMenu" class="menu" hidden>
+  <button id="fmRename">重命名</button>
+  <button id="fmReveal">在文件夹中显示</button>
 </div>
 <script src="../node_modules/leaflet/dist/leaflet.js"></script>
 <script src="../node_modules/leaflet.markercluster/dist/leaflet.markercluster.js"></script>

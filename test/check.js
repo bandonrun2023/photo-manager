@@ -112,9 +112,46 @@ async function trash(p) {
   assert.ok(notes.findMd(f3).includes(notes.SIDE));
   assert.ok(!fs.existsSync(uniMd), 'unified file removed after move back');
 
+  // 只从单张照片移除标签，不影响其他照片
+  notes.configure({ mode: 'sidecar', unifiedDir: '' });
+  const fa = path.join(dir, 'IMG_上海_000.jpg'), fb = path.join(dir, 'IMG_上海_001.jpg');
+  await notes.save(fa, { tags: ['夜景', '城市'], note: 'A', meta: {} }, trash);
+  await notes.save(fb, { tags: ['夜景'], note: 'B', meta: {} }, trash);
+  await notes.save(fa, { tags: ['城市'], note: 'A', meta: {} }, trash);
+  assert.deepStrictEqual(notes.read(fa).tags, ['城市']);
+  assert.deepStrictEqual(notes.read(fb).tags, ['夜景']);
+
+  // 重命名：sidecar 同步 md 文件名
+  const f4 = path.join(dir, 'IMG_北京_002.jpg');
+  await notes.save(f4, { tags: ['改名'], note: 'rename me', meta: {} }, trash);
+  const oldMd4 = notes.findMd(f4);
+  const f4b = path.join(dir, 'IMG_北京_002_renamed.jpg');
+  fs.renameSync(f4, f4b);
+  notes.renamePhoto(f4, f4b);
+  assert.ok(!fs.existsSync(oldMd4), 'old sidecar md removed');
+  assert.ok(notes.findMd(f4b) && notes.findMd(f4b).endsWith('IMG_北京_002_renamed.jpg.md'));
+  assert.strictEqual(notes.read(f4b).note, 'rename me');
+
+  // 重命名：unified 更新 path 与 file
+  notes.configure({ mode: 'unified', unifiedDir: uni });
+  await notes.save(f4b, { tags: ['改名'], note: 'uni rename', meta: {} }, trash);
+  const oldUni = notes.findMd(f4b);
+  const f4c = path.join(dir, 'IMG_北京_002_again.jpg');
+  fs.renameSync(f4b, f4c);
+  notes.renamePhoto(f4b, f4c);
+  const newUni = notes.findMd(f4c);
+  assert.ok(newUni);
+  assert.strictEqual(notes.read(f4c).note, 'uni rename');
+  const uniTxt = fs.readFileSync(newUni, 'utf8');
+  assert.ok(uniTxt.includes('IMG_北京_002_again.jpg'));
+  assert.ok(uniTxt.includes('path: '));
+  if (oldUni && oldUni !== newUni) assert.ok(!fs.existsSync(oldUni), 'old unified md removed');
+
   // CSS：长文件名应省略
   const css = fs.readFileSync(path.join(__dirname, '../src/style.css'), 'utf8');
   assert.ok(css.includes('text-overflow:ellipsis') || css.includes('text-overflow: ellipsis'), 'ellipsis in css');
+  const html = fs.readFileSync(path.join(__dirname, '../src/index.html'), 'utf8');
+  assert.ok(html.includes('打开图片') && html.includes('选择目录') && html.includes('从这张图片移除') && html.includes('从所有图片删除'));
 
   console.log('OK');
 })().catch((e) => { console.error(e); process.exit(1); });

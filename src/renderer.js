@@ -5,7 +5,7 @@ const full = (p) => 'pm://full/?p=' + encodeURIComponent(p);
 const thumb = (p) => 'pm://thumb/?p=' + encodeURIComponent(p);
 const dirOf = (p) => p.slice(0, Math.max(p.lastIndexOf('/'), p.lastIndexOf('\\')));
 const typing = (el) => { const t = (el && el.tagName || '').toLowerCase(); return t === 'input' || t === 'textarea' || !!(el && el.isContentEditable); };
-let info = null, saveTimer = null, menuTag = null;
+let info = null, saveTimer = null, menuTag = null, menuFile = null, renaming = false;
 
 function filtered() {
   const f = S.filter;
@@ -46,7 +46,16 @@ function renderList() {
   ul.appendChild(frag); $('up').disabled = !S.parent;
   updateCounter();
 }
-$('fileList').onclick = (e) => { const li = e.target.closest('li'); if (li) select(join(S.dir, li.dataset.name)); };
+$('fileList').onclick = (e) => { if (e.target.closest('input.rename')) return; const li = e.target.closest('li'); if (li) select(join(S.dir, li.dataset.name)); };
+$('fileList').ondblclick = (e) => { if (e.target.closest('input.rename')) return; const li = e.target.closest('li'); if (li) openCurrent(join(S.dir, li.dataset.name)); };
+$('fileList').oncontextmenu = (e) => {
+  const li = e.target.closest('li'); if (!li || e.target.closest('input.rename')) return;
+  e.preventDefault(); hideMenus();
+  const p = join(S.dir, li.dataset.name); if (S.sel !== p) select(p);
+  menuFile = p; const m = $('fileMenu'); m.hidden = false;
+  m.style.left = Math.min(e.clientX, innerWidth - 200) + 'px';
+  m.style.top = Math.min(e.clientY, innerHeight - 90) + 'px';
+};
 $('up').onclick = () => S.parent && openDir(S.parent);
 function updateCounter() {
   const fl = filtered(); const idx = S.sel ? fl.findIndex((i) => join(S.dir, i.name) === S.sel) : -1;
@@ -61,7 +70,7 @@ addEventListener('keydown', (e) => {
   if (e.ctrlKey && e.key === 'ArrowLeft') { e.preventDefault(); step(-1); return; }
   if (e.ctrlKey && e.key === 'ArrowRight') { e.preventDefault(); step(1); return; }
   if (typing(e.target) || e.ctrlKey || e.altKey || e.metaKey) return;
-  if (!$('modal').hidden || !$('settings').hidden || !$('tagMenu').hidden) return;
+  if (!$('modal').hidden || !$('settings').hidden || !$('tagMenu').hidden || !$('fileMenu').hidden || renaming) return;
   if (e.key === 'ArrowUp') { e.preventDefault(); step(-1); }
   else if (e.key === 'ArrowDown') { e.preventDefault(); step(1); }
 });
@@ -84,23 +93,33 @@ async function select(p) {
   $('note').value = info.note; $('saved').textContent = ''; renderChips();
 }
 function renderChips() {
-  const box = $('tagChips'); box.innerHTML = ''; const all = new Set([...S.tags, ...(info ? info.tags : [])]);
-  all.forEach((t) => {
-    const on = !!(info && info.tags.includes(t));
+  const box = $('tagChips'); box.innerHTML = '';
+  const mine = info ? [...info.tags] : [];
+  const rest = S.tags.filter((t) => !mine.includes(t));
+  [...mine, ...rest].forEach((t) => {
+    const on = mine.includes(t);
     const c = document.createElement('span'); c.className = 'chip' + (on ? ' on' : ''); c.dataset.tag = t;
-    c.title = on ? '点击：取消当前照片的此标签' : '点击：为当前照片添加此标签';
+    c.title = on ? '属于当前照片。点 × 可从这张图片移除' : '尚未加到当前照片，点击添加';
     const lab = document.createElement('span'); lab.textContent = t;
-    const x = document.createElement('button'); x.className = 'x'; x.type = 'button'; x.textContent = '×'; x.title = '从全部笔记中删除此标签';
-    x.onclick = (e) => { e.stopPropagation(); deleteTag(t); };
-    c.append(lab, x);
+    c.appendChild(lab);
+    if (on) {
+      const x = document.createElement('button'); x.className = 'x'; x.type = 'button'; x.textContent = '×'; x.title = '从这张图片移除';
+      x.onclick = (e) => { e.stopPropagation(); removeTagFromThis(t); };
+      c.appendChild(x);
+    }
     c.onclick = () => {
       if (!info) return;
-      const i = info.tags.indexOf(t); if (i >= 0) info.tags.splice(i, 1); else info.tags.push(t);
-      renderChips(); persist();
+      if (on) return; // 当前照片的标签用 × / 右键移除，避免和「从所有图片删除」混淆
+      info.tags.push(t); renderChips(); persist();
     };
     c.oncontextmenu = (e) => { e.preventDefault(); openTagMenu(t, on, e.clientX, e.clientY); };
     box.appendChild(c);
   });
+}
+function removeTagFromThis(tag) {
+  hideMenus(); if (!info) return;
+  const i = info.tags.indexOf(tag); if (i < 0) return;
+  info.tags.splice(i, 1); renderChips(); persist();
 }
 function addTag() { const t = $('newTag').value.trim(); if (!t || !info) return; if (!S.tags.includes(t)) S.tags.push(t); if (!info.tags.includes(t)) info.tags.push(t); $('newTag').value = ''; renderChips(); persist(); }
 $('addTag').onclick = addTag; $('newTag').onkeydown = (e) => e.key === 'Enter' && addTag();
@@ -124,8 +143,8 @@ $('del').onclick = async () => {
   if (S.view === 'map') drawMap();
 };
 
-async function deleteTag(tag) {
-  hideTagMenu(); await flush();
+async function deleteTagFromAll(tag) {
+  hideMenus(); await flush();
   const r = await api.deleteTag(tag, S.dir);
   if (!r || !r.ok) return;
   S.tags = S.tags.filter((t) => t !== tag);
@@ -141,20 +160,16 @@ async function deleteTag(tag) {
 }
 
 function openTagMenu(tag, on, x, y) {
-  menuTag = tag;
-  $('tmToggle').textContent = on ? '取消当前照片的此标签' : '为当前照片添加此标签';
+  hideMenus(); menuTag = tag;
+  $('tmRemove').hidden = !on; $('tmAdd').hidden = on;
   const m = $('tagMenu'); m.hidden = false;
-  m.style.left = Math.min(x, innerWidth - 200) + 'px';
-  m.style.top = Math.min(y, innerHeight - 90) + 'px';
+  m.style.left = Math.min(x, innerWidth - 220) + 'px';
+  m.style.top = Math.min(y, innerHeight - 110) + 'px';
 }
-function hideTagMenu() { $('tagMenu').hidden = true; menuTag = null; }
-$('tmToggle').onclick = () => {
-  const t = menuTag; hideTagMenu(); if (!t || !info) return;
-  const i = info.tags.indexOf(t); if (i >= 0) info.tags.splice(i, 1); else info.tags.push(t);
-  renderChips(); persist();
-};
-$('tmDelete').onclick = () => { const t = menuTag; if (t) deleteTag(t); };
-addEventListener('mousedown', (e) => { if (!$('tagMenu').hidden && !e.target.closest('#tagMenu')) hideTagMenu(); });
+function hideMenus() { $('tagMenu').hidden = true; $('fileMenu').hidden = true; menuTag = null; menuFile = null; }
+$('tmRemove').onclick = () => { const t = menuTag; hideMenus(); if (t) removeTagFromThis(t); };
+$('tmAdd').onclick = () => { const t = menuTag; hideMenus(); if (!t || !info || info.tags.includes(t)) return; info.tags.push(t); renderChips(); persist(); };
+$('tmDeleteAll').onclick = () => { const t = menuTag; if (t) deleteTagFromAll(t); };
 
 // 筛选
 $('filterBtn').onclick = () => { $('filterPanel').hidden = !$('filterPanel').hidden; renderFTags(); };
@@ -164,21 +179,64 @@ $('fNote').onchange = (e) => { S.filter.note = e.target.checked; renderList(); }
 $('fGps').onchange = (e) => { S.filter.gps = e.target.checked; renderList(); };
 $('fClear').onclick = () => { S.filter = { tags: new Set(), note: false, gps: false }; $('fNote').checked = $('fGps').checked = false; renderFTags(); renderList(); };
 
-// 视图切换 / 主按钮
+// 视图切换 / 打开 / 选择目录
 function setView(v) {
   S.view = v; $('vList').className = v === 'list' ? 'on' : ''; $('vMap').className = v === 'map' ? 'on' : '';
   $('listView').hidden = v !== 'list'; $('mapView').hidden = v !== 'map';
-  $('mainBtn').textContent = v === 'list' ? '导出笔记' : '选择目录';
   if (v === 'map') drawMap();
 }
 $('vList').onclick = () => setView('list'); $('vMap').onclick = () => setView('map');
-$('mainBtn').onclick = async () => {
-  if (S.view === 'map') { const d = await api.pickDir(); if (d) openDir(d); return; }
-  if (!S.dir) { const d = await api.pickDir(); if (d) openDir(d); return; }
-  await flush(); const r = await api.exportNotes(S.dir);
-  if (r.ok) alert(`已导出 ${r.count} 张照片的笔记：\n${r.path}`);
-};
-$('empty').onclick = async () => { if (!S.dir) { const d = await api.pickDir(); if (d) openDir(d); } };
+async function chooseDir() { const d = await api.pickDir(); if (d) openDir(d); }
+$('pickDirBtn').onclick = chooseDir;
+$('empty').onclick = () => { if (!S.dir) chooseDir(); };
+async function openCurrent(p) {
+  const file = p || (info && info.path) || S.sel;
+  if (!file) { alert('请先选择一张图片'); return; }
+  await flush();
+  const r = await api.openFile(file);
+  if (r && r.error) alert('无法打开图片：' + r.error);
+}
+$('openBtn').onclick = () => openCurrent();
+
+$('fmRename').onclick = () => { const p = menuFile; hideMenus(); if (p) startRename(p); };
+$('fmReveal').onclick = () => { const p = menuFile; hideMenus(); if (p) api.reveal(p); };
+addEventListener('mousedown', (e) => {
+  if (!$('tagMenu').hidden && !e.target.closest('#tagMenu')) hideMenus();
+  else if (!$('fileMenu').hidden && !e.target.closest('#fileMenu')) hideMenus();
+});
+
+async function startRename(filePath) {
+  await flush();
+  if (S.sel !== filePath) await select(filePath);
+  const li = [...document.querySelectorAll('#fileList li')].find((x) => join(S.dir, x.dataset.name) === filePath);
+  if (!li) return;
+  const span = li.querySelector('.name'); if (!span) return;
+  const oldName = span.textContent;
+  const dot = oldName.lastIndexOf('.'); const stem = dot > 0 ? oldName.slice(0, dot) : oldName;
+  const input = document.createElement('input'); input.className = 'rename'; input.value = stem;
+  span.replaceWith(input); renaming = true; input.focus(); input.select();
+  let done = false;
+  const cancel = () => { if (done) return; done = true; renaming = false; input.replaceWith(span); };
+  const finish = async () => {
+    if (done) return; done = true; renaming = false;
+    const raw = input.value;
+    if (raw.trim() === stem || raw.trim() === oldName) { input.replaceWith(span); return; }
+    const r = await api.rename(filePath, raw);
+    if (!r.ok) { alert(r.error || '重命名失败'); input.replaceWith(span); return; }
+    if (r.unchanged) { input.replaceWith(span); return; }
+    applyRenamed(filePath, r.path, r.name);
+  };
+  input.onkeydown = (e) => { e.stopPropagation(); if (e.key === 'Enter') { e.preventDefault(); finish(); } else if (e.key === 'Escape') { e.preventDefault(); cancel(); } };
+  input.onblur = () => finish();
+}
+function applyRenamed(oldPath, newPath, newName) {
+  const it = S.items.find((i) => join(S.dir, i.name) === oldPath);
+  if (it) it.name = newName;
+  S.points.forEach((p) => { if (p.path === oldPath) { p.path = newPath; p.name = newName; } });
+  if (S.sel === oldPath) S.sel = newPath;
+  if (info && info.path === oldPath) { info.path = newPath; info.name = newName; $('iName').textContent = newName; }
+  renderList();
+}
 
 // 设置
 async function openSettings() {
@@ -190,6 +248,12 @@ async function openSettings() {
   $('settings').hidden = false;
 }
 $('settingsBtn').onclick = () => openSettings();
+$('exportBtn').onclick = async () => {
+  if (!S.dir) { alert('请先选择一个图片文件夹'); return; }
+  await flush(); const r = await api.exportNotes(S.dir);
+  if (r && r.ok) alert(`已导出 ${r.count} 张照片的笔记：\n${r.path}`);
+};
+
 $('setClose').onclick = $('setCancel').onclick = () => { $('settings').hidden = true; };
 $('settings').onclick = (e) => { if (e.target.id === 'settings') $('settings').hidden = true; };
 $('pickNotesDir').onclick = async () => { const d = await api.pickDir(); if (d) { $('notesDir').value = d; $('locUnified').checked = true; } };

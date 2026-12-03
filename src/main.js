@@ -1,5 +1,6 @@
 const { app, BrowserWindow, ipcMain, dialog, shell, protocol, net, nativeImage } = require('electron');
 const path = require('path'), fs = require('fs'), crypto = require('crypto'), { pathToFileURL } = require('url');
+const { execFile } = require('child_process');
 const notes = require('./notes'), sc = require('./scanner'), { wgs84ToGcj02 } = require('./gcj');
 
 protocol.registerSchemesAsPrivileged([{ scheme: 'pm', privileges: { standard: true, secure: true, supportFetchAPI: true, stream: true } }]);
@@ -17,6 +18,46 @@ async function trashFn(p) {
   catch (e) {
     try { fs.unlinkSync(abs); } catch (e2) { throw e; }
   }
+}
+
+
+function validateRename(oldPath, raw) {
+  const ext = path.extname(oldPath);
+  let stem = String(raw || '').trim();
+  if (!stem) return { error: '文件名不能为空' };
+  if (ext && stem.toLowerCase().endsWith(ext.toLowerCase())) stem = stem.slice(0, -ext.length);
+  if (!stem) return { error: '文件名不能为空' };
+  if (/[\\/:*?"<>|]/.test(stem) || /[\x00-\x1f]/.test(stem)) return { error: '文件名不能包含 \\ / : * ? " < > | 等字符' };
+  if (stem === '.' || stem === '..') return { error: '无效的文件名' };
+  if (/[. ]$/.test(stem)) return { error: '文件名不能以空格或点结尾' };
+  if (/^(con|prn|aux|nul|com[1-9]|lpt[1-9])$/i.test(stem)) return { error: '不能使用系统保留名称' };
+  const name = stem + ext;
+  const dest = path.join(path.dirname(oldPath), name);
+  if (notes.pathKey(dest) !== notes.pathKey(oldPath) && fs.existsSync(dest)) return { error: '已存在同名文件，未做修改' };
+  return { name, path: dest };
+}
+
+function execp(cmd, args) {
+  return new Promise((resolve, reject) => execFile(cmd, args, { windowsHide: true }, (err) => err ? reject(err) : resolve()));
+}
+
+async function openInViewer(file) {
+  if (!file || !fs.existsSync(file)) return { ok: false, error: '文件不存在' };
+  const err = await shell.openPath(file);
+  if (!err) return { ok: true };
+  if (process.platform === 'win32') {
+    const rundll = path.join(process.env.SystemRoot || 'C:\\Windows', 'System32', 'rundll32.exe');
+    try { await execp(rundll, ['shell32.dll,OpenAs_RunDLL', file]); return { ok: true, prompted: true }; }
+    catch (e) { return { ok: false, error: err || String(e) }; }
+  }
+  if (process.platform === 'darwin') {
+    try { await execp('open', [file]); return { ok: true }; } catch { /* 再让用户选应用 */ }
+    const r = await dialog.showOpenDialog(win, { title: '选择用来打开图片的应用程序', defaultPath: '/Applications', properties: ['openFile'], filters: [{ name: '应用程序', extensions: ['app'] }] });
+    if (r.canceled || !r.filePaths[0]) return { ok: false, cancelled: true };
+    try { await execp('open', ['-a', r.filePaths[0], file]); return { ok: true }; }
+    catch (e) { return { ok: false, error: String(e) }; }
+  }
+  return { ok: false, error: err };
 }
 
 function createWindow() {
@@ -127,8 +168,8 @@ app.whenReady().then(() => {
   ipcMain.handle('delete-tag', async (_e, tag, dir) => {
     const count = notes.countTag(dir, tag);
     const r = await dialog.showMessageBox(win, {
-      type: 'warning', buttons: ['取消', '删除标签'], defaultId: 0, cancelId: 0, title: '删除标签',
-      message: `确定删除标签「${tag}」吗？`,
+      type: 'warning', buttons: ['取消', '删除标签'], defaultId: 0, cancelId: 0, title: '从所有图片删除标签',
+      message: `确定从所有图片中删除标签「${tag}」吗？`,
       detail: count ? `将从当前笔记保存位置中的 ${count} 张照片里移除该标签，并从标签列表中删除。\n（默认模式下只影响当前文件夹的 .图片笔记；统一文件夹模式则影响该文件夹内全部笔记。）` : '当前保存位置没有照片使用此标签，将仅从标签列表中删除。',
     });
     if (r.response !== 1) return { ok: false, cancelled: true };
@@ -171,7 +212,26 @@ app.whenReady().then(() => {
     cfg.notesMode = mode; cfg.notesDir = notesDir; saveCfg(); applyNotesCfg();
     return { ok: true, moved };
   });
-  ipcMain.handle('leaflet-base', () => pathToFileURL(path.join(__dirname, '..', 'node_modules')).toString());
+
+  ipcMain.handle('open-file', (_e, file) => openInViewer(file));
+  ipcMain.handle('reveal', (_e, file) => { if (file && fs.existsSync(file)) shell.showItemInFolder(file); return true; });
+  ipcMain.handle('rename', async (_e, oldPath, raw) => {
+    if (!oldPath || !fs.existsSync(oldPath)) return { ok: false, error: '文件不存在' };
+    const v = validateRename(oldPath, raw);
+    if (v.error) return { ok: false, error: v.error };
+    if (notes.pathKey(v.path) === notes.pathKey(oldPath)) return { ok: true, path: oldPath, name: path.basename(oldPath), unchanged: true };
+    try { fs.renameSync(oldPath, v.path); }
+    catch (e) { return { ok: false, error: '重命名失败：' + (e.message || e) }; }
+    try { notes.renamePhoto(oldPath, v.path); }
+    catch (e) {
+      try { fs.renameSync(v.path, oldPath); } catch { /* 尽力回滚 */ }
+      return { ok: false, error: '笔记文件同步失败：' + (e.message || e) };
+    }
+    if (cache[oldPath]) { cache[v.path] = cache[oldPath]; delete cache[oldPath]; saveCache(); }
+    return { ok: true, path: v.path, name: v.name };
+  });
+  ipcMain.handle('leaflet-base',
+ () => pathToFileURL(path.join(__dirname, '..', 'node_modules')).toString());
   createWindow();
 });
 app.on('window-all-closed', () => { try { saveCache(); } catch {} app.quit(); });
