@@ -93,9 +93,10 @@ app.whenReady().then(() => {
     } catch { return new Response('', { status: 404 }); }
   });
 
+  const locOf = (file) => notes.effectiveLocation(notes.read(file).meta, cache[file] || {});
   const photoInfo = (file) => {
-    const n = notes.read(file); const c = cache[file] || {};
-    return { path: file, name: path.basename(file), tags: n.tags, note: n.note, taken: c.taken || n.meta.taken || '', lat: c.lat ?? n.meta.latitude, lng: c.lng ?? n.meta.longitude, address: n.meta.address || '', camera: c.camera || n.meta.camera || '' };
+    const n = notes.read(file); const c = cache[file] || {}; const loc = locOf(file);
+    return { path: file, name: path.basename(file), tags: n.tags, note: n.note, taken: c.taken || n.meta.taken || '', lat: loc ? loc.lat : undefined, lng: loc ? loc.lng : undefined, address: (loc && loc.address) || '', locationSource: loc ? loc.source : '', camera: c.camera || n.meta.camera || '', hasExifGps: c.lat !== undefined };
   };
   const allTags = (dir, items) => {
     const s = new Set(cfg.knownTags || []);
@@ -116,7 +117,7 @@ app.whenReady().then(() => {
     const { files, dirs } = sc.listDir(dir);
     const items = files.map((n) => {
       const f = path.join(dir, n); const m = notes.read(f); const c = cache[f];
-      return { name: n, tags: m.tags, hasNote: !!m.note.trim(), hasGps: c ? c.lat !== undefined : null };
+      return { name: n, tags: m.tags, hasNote: !!m.note.trim(), hasGps: !!notes.effectiveLocation(m.meta, c || {}) };
     });
     return { items, dirs: dirs.length, parent: path.dirname(dir) !== dir ? path.dirname(dir) : '', tags: allTags(dir, items), notesMode: cfg.notesMode, notesDir: cfg.notesDir };
   });
@@ -136,7 +137,10 @@ app.whenReady().then(() => {
     const r = await sc.scan(root, cache, (d, t) => win && win.webContents.send('scan-progress', d, t));
     saveCache();
     const pts = [];
-    for (const f of r.all) { const c = cache[f]; if (c && c.lat !== undefined) { const [gl, gt] = wgs84ToGcj02(c.lng, c.lat); pts.push({ path: f, name: path.basename(f), lat: gt, lng: gl }); } }
+    for (const f of r.all) {
+      const loc = locOf(f);
+      if (loc) { const [gl, gt] = wgs84ToGcj02(loc.lng, loc.lat); pts.push({ path: f, name: path.basename(f), lat: gt, lng: gl, source: loc.source }); }
+    }
     return { total: r.all.length, points: pts };
   });
   ipcMain.handle('delete', async (_e, file) => {
@@ -230,7 +234,65 @@ app.whenReady().then(() => {
     if (cache[oldPath]) { cache[v.path] = cache[oldPath]; delete cache[oldPath]; saveCache(); }
     return { ok: true, path: v.path, name: v.name };
   });
+
+  ipcMain.handle('batch-edit', async (_e, files, opts) => {
+    files = (files || []).filter((f) => f && fs.existsSync(f));
+    if (!files.length) return { ok: false, error: '没有可编辑的照片' };
+    const tags = Array.isArray(opts && opts.tags) ? opts.tags.map(String).map((s) => s.trim()).filter(Boolean) : [];
+    const locMode = (opts && opts.locMode) || 'none'; // none | missing | overwrite
+    const hasLoc = locMode !== 'none' && opts && notes.num(opts.lat) != null && notes.num(opts.lng) != null;
+    const lat = hasLoc ? notes.num(opts.lat) : null;
+    const lng = hasLoc ? notes.num(opts.lng) : null;
+    const address = hasLoc ? String((opts && opts.address) || '').trim() : '';
+    if (hasLoc && (lat < -90 || lat > 90 || lng < -180 || lng > 180)) return { ok: false, error: '经纬度超出范围' };
+    if (hasLoc && locMode === 'overwrite') {
+      const already = files.filter((f) => !!locOf(f));
+      if (already.length) {
+        const r = await dialog.showMessageBox(win, { type: 'warning', buttons: ['取消', '覆盖'], defaultId: 0, cancelId: 0, title: '覆盖已有位置', message: `选中的照片中有 ${already.length} 张已有位置信息，确定要覆盖吗？`, detail: '只会改笔记文件里的位置，不会修改原始照片。' });
+        if (r.response !== 1) return { ok: false, cancelled: true };
+      }
+    }
+    for (const t of tags) if (!(cfg.knownTags || []).includes(t)) { cfg.knownTags = cfg.knownTags || []; cfg.knownTags.push(t); }
+    if (tags.length) saveCfg();
+    let tagged = 0, located = 0, skippedGps = 0;
+    for (const file of files) {
+      const old = notes.read(file);
+      let nextTags = old.tags || [];
+      if (tags.length) {
+        const s = new Set(nextTags);
+        tags.forEach((t) => s.add(t));
+        nextTags = [...s];
+        if (nextTags.length !== (old.tags || []).length) tagged++;
+      }
+      const meta = { ...old.meta };
+      if (hasLoc) {
+        const cur = locOf(file);
+        if (cur && locMode === 'missing') { skippedGps++; }
+        else {
+          meta.latitude = +lat.toFixed(6);
+          meta.longitude = +lng.toFixed(6);
+          meta.location_source = 'manual';
+          if (address) meta.address = address;
+          located++;
+        }
+      }
+      await notes.save(file, { tags: nextTags, note: old.note, meta }, trashFn);
+    }
+    return { ok: true, tagged, located, skippedGps, tags: cfg.knownTags || [] };
+  });
+  ipcMain.handle('clear-manual-location', async (_e, file) => {
+    if (!file || !fs.existsSync(file)) return { ok: false, error: '文件不存在' };
+    const old = notes.read(file);
+    const meta = { ...old.meta };
+    delete meta.location_source;
+    const c = cache[file] || {};
+    if (c.lat !== undefined) { meta.latitude = c.lat; meta.longitude = c.lng; }
+    else { delete meta.latitude; delete meta.longitude; }
+    await notes.save(file, { tags: old.tags, note: old.note, meta }, trashFn);
+    return { ok: true, info: photoInfo(file) };
+  });
   ipcMain.handle('leaflet-base',
+
  () => pathToFileURL(path.join(__dirname, '..', 'node_modules')).toString());
   createWindow();
 });

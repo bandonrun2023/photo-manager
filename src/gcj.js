@@ -24,4 +24,10 @@ function wgs84ToGcj02(lng, lat) {
   dLng = dLng * 180 / (a / s * Math.cos(rad) * Math.PI);
   return [lng + dLng, lat + dLat];
 }
-module.exports = { wgs84ToGcj02 };
+// 高德点击得到的是 GCJ-02，写回 md 前先转成 WGS84（迭代一次近似即可）
+function gcj02ToWgs84(lng, lat) {
+  if (outOfChina(lng, lat)) return [lng, lat];
+  const [gLng, gLat] = wgs84ToGcj02(lng, lat);
+  return [lng * 2 - gLng, lat * 2 - gLat];
+}
+module.exports = { wgs84ToGcj02, gcj02ToWgs84 };

@@ -1,5 +1,5 @@
 const $ = (id) => document.getElementById(id);
-const S = { dir: '', items: [], tags: [], sel: null, view: 'list', filter: { tags: new Set(), note: false, gps: false }, points: [], map: null, cluster: null, scanned: '', notesMode: 'sidecar', notesDir: '' };
+const S = { dir: '', items: [], tags: [], sel: null, selected: new Set(), anchor: null, view: 'list', filter: { tags: new Set(), note: false, gps: false }, points: [], map: null, cluster: null, scanned: '', notesMode: 'sidecar', notesDir: '' };
 const join = (d, n) => d + (d.endsWith(api.sep) ? '' : api.sep) + n;
 const full = (p) => 'pm://full/?p=' + encodeURIComponent(p);
 const thumb = (p) => 'pm://thumb/?p=' + encodeURIComponent(p);
@@ -11,13 +11,28 @@ function filtered() {
   const f = S.filter;
   return S.items.filter((i) => (!f.tags.size || [...f.tags].every((t) => i.tags.includes(t))) && (!f.note || i.hasNote) && (!f.gps || i.hasGps));
 }
+function pathsFiltered() { return filtered().map((i) => join(S.dir, i.name)); }
+function updateCountLine() {
+  const fl = filtered();
+  let t = `共 ${S.items.length} 张图片，${S.nDirs || 0} 个文件夹`;
+  if (fl.length !== S.items.length) t += `（筛选后 ${fl.length}）`;
+  if (S.selected.size > 1) t += `，已选 ${S.selected.size} 张`;
+  $('count').textContent = t;
+  const on = S.filter.tags.size || S.filter.note || S.filter.gps;
+  $('filterBtn').classList.toggle('on', !!on);
+  $('filterBtn').textContent = on ? '筛选 · 开' : '筛选';
+  $('batchBtn').hidden = S.selected.size <= 1;
+}
 async function openDir(dir, keepSel) {
   S.dir = dir; const r = await api.list(dir);
   S.items = r.items; S.tags = r.tags; S.parent = r.parent; S.nDirs = r.dirs;
   if (r.notesMode) S.notesMode = r.notesMode; if (r.notesDir != null) S.notesDir = r.notesDir;
+  if (!keepSel) { S.selected = new Set(); S.anchor = null; S.sel = null; }
   $('curPath').textContent = dir; $('dirPath').textContent = dir; $('dirPath').title = dir;
   $('empty').hidden = true; renderList();
-  const fl = filtered(); if (!keepSel && fl.length) select(join(dir, fl[0].name)); else if (!fl.length) { $('big').hidden = true; $('empty').hidden = false; $('empty').textContent = '此目录没有图片'; }
+  const fl = filtered();
+  if (!keepSel && fl.length) { const p = join(dir, fl[0].name); S.selected = new Set([p]); S.anchor = p; select(p, { keepMulti: true }); }
+  else if (!fl.length) { $('big').hidden = true; $('empty').hidden = false; $('empty').textContent = '此目录没有图片'; }
   scanDir(dir);
 }
 async function scanDir(dir) {
@@ -32,29 +47,54 @@ async function scanDir(dir) {
 api.onProgress((d, t) => { if (!S.scanning) return; $('mapStatus').textContent = `正在扫描… ${d} / ${t}`; });
 
 function renderList() {
+  const vis = new Set(pathsFiltered());
+  for (const p of [...S.selected]) if (!vis.has(p)) S.selected.delete(p);
   const fl = filtered(); const ul = $('fileList'); ul.innerHTML = '';
-  $('count').textContent = `共 ${S.items.length} 张图片，${S.nDirs || 0} 个文件夹` + (fl.length !== S.items.length ? `（筛选后 ${fl.length}）` : '');
   const frag = document.createDocumentFragment();
   fl.forEach((i) => {
+    const p = join(S.dir, i.name);
     const li = document.createElement('li'); li.dataset.name = i.name;
     const name = document.createElement('span'); name.className = 'name'; name.textContent = i.name; name.title = i.name;
     const badge = document.createElement('span'); badge.className = 'badge'; badge.textContent = (i.tags.length ? '🏷' : '') + (i.hasNote ? '📝' : '');
     li.append(name, badge);
-    if (S.sel === join(S.dir, i.name)) li.className = 'sel';
+    li.className = [S.selected.has(p) ? 'sel' : '', S.sel === p ? 'cur' : ''].filter(Boolean).join(' ');
     frag.appendChild(li);
   });
   ul.appendChild(frag); $('up').disabled = !S.parent;
-  updateCounter();
+  updateCounter(); updateCountLine();
 }
-$('fileList').onclick = (e) => { if (e.target.closest('input.rename')) return; const li = e.target.closest('li'); if (li) select(join(S.dir, li.dataset.name)); };
+function clickSelect(p, e) {
+  const fl = pathsFiltered();
+  if (e.shiftKey && S.anchor && fl.includes(S.anchor) && fl.includes(p)) {
+    const a = fl.indexOf(S.anchor), b = fl.indexOf(p);
+    const [lo, hi] = a < b ? [a, b] : [b, a];
+    if (!(e.ctrlKey || e.metaKey)) S.selected = new Set();
+    for (let i = lo; i <= hi; i++) S.selected.add(fl[i]);
+    select(p, { keepMulti: true });
+  } else if (e.ctrlKey || e.metaKey) {
+    if (S.selected.has(p) && S.selected.size > 1) {
+      S.selected.delete(p);
+      const cur = S.selected.has(S.sel) ? S.sel : [...S.selected][0];
+      S.anchor = p;
+      select(cur, { keepMulti: true });
+    } else {
+      S.selected.add(p); S.anchor = p; select(p, { keepMulti: true });
+    }
+  } else {
+    S.selected = new Set([p]); S.anchor = p; select(p, { keepMulti: true });
+  }
+}
+$('fileList').onclick = (e) => { if (e.target.closest('input.rename')) return; $('fileList').focus(); const li = e.target.closest('li'); if (li) clickSelect(join(S.dir, li.dataset.name), e); };
 $('fileList').ondblclick = (e) => { if (e.target.closest('input.rename')) return; const li = e.target.closest('li'); if (li) openCurrent(join(S.dir, li.dataset.name)); };
 $('fileList').oncontextmenu = (e) => {
   const li = e.target.closest('li'); if (!li || e.target.closest('input.rename')) return;
   e.preventDefault(); hideMenus();
-  const p = join(S.dir, li.dataset.name); if (S.sel !== p) select(p);
-  menuFile = p; const m = $('fileMenu'); m.hidden = false;
+  const p = join(S.dir, li.dataset.name);
+  if (!S.selected.has(p)) { S.selected = new Set([p]); S.anchor = p; select(p, { keepMulti: true }); }
+  menuFile = p; $('fmBatch').hidden = S.selected.size <= 1;
+  const m = $('fileMenu'); m.hidden = false;
   m.style.left = Math.min(e.clientX, innerWidth - 200) + 'px';
-  m.style.top = Math.min(e.clientY, innerHeight - 90) + 'px';
+  m.style.top = Math.min(e.clientY, innerHeight - 120) + 'px';
 };
 $('up').onclick = () => S.parent && openDir(S.parent);
 function updateCounter() {
@@ -63,32 +103,58 @@ function updateCounter() {
 }
 function step(d) {
   const fl = filtered(); if (!fl.length) return; const idx = fl.findIndex((i) => join(S.dir, i.name) === S.sel);
-  const n = Math.min(fl.length - 1, Math.max(0, idx + d)); select(join(S.dir, fl[n].name));
+  const n = Math.min(fl.length - 1, Math.max(0, idx + d));
+  const p = join(S.dir, fl[n].name);
+  S.selected = new Set([p]); S.anchor = p; select(p, { keepMulti: true });
 }
 $('prev').onclick = () => step(-1); $('next').onclick = () => step(1);
 addEventListener('keydown', (e) => {
+  if (e.key === 'Escape') {
+    closeFilter(); hideTagHelp(); hideMenus(); closeBatch();
+    return;
+  }
+  const listFocus = $('fileList') && ($('fileList') === document.activeElement || $('fileList').contains(document.activeElement));
+  if ((e.ctrlKey || e.metaKey) && (e.key === 'a' || e.key === 'A') && listFocus && !typing(e.target)) {
+    e.preventDefault();
+    pathsFiltered().forEach((p) => S.selected.add(p));
+    if (!S.sel && S.selected.size) S.sel = pathsFiltered()[0];
+    renderList();
+    return;
+  }
   if (e.ctrlKey && e.key === 'ArrowLeft') { e.preventDefault(); step(-1); return; }
   if (e.ctrlKey && e.key === 'ArrowRight') { e.preventDefault(); step(1); return; }
   if (typing(e.target) || e.ctrlKey || e.altKey || e.metaKey) return;
-  if (!$('modal').hidden || !$('settings').hidden || !$('tagMenu').hidden || !$('fileMenu').hidden || renaming) return;
+  if (!$('modal').hidden || !$('settings').hidden || !$('tagMenu').hidden || !$('fileMenu').hidden || !$('batchDlg').hidden || renaming) return;
   if (e.key === 'ArrowUp') { e.preventDefault(); step(-1); }
   else if (e.key === 'ArrowDown') { e.preventDefault(); step(1); }
 });
 
-async function select(p) {
+async function select(p, { keepMulti } = {}) {
   await flush();
+  if (!keepMulti) { S.selected = new Set([p]); S.anchor = p; }
   S.sel = p; const d = dirOf(p);
-  if (d !== S.dir && S.view === 'list') { return openDir(d, true).then(() => select(p)); }
+  if (d !== S.dir && S.view === 'list') { return openDir(d, true).then(() => select(p, { keepMulti: true })); }
   $('big').hidden = false; $('big').src = full(p); $('empty').hidden = true;
-  document.querySelectorAll('#fileList li.sel').forEach((x) => (x.className = ''));
+  document.querySelectorAll('#fileList li').forEach((li) => {
+    const q = join(S.dir, li.dataset.name);
+    li.className = [S.selected.has(q) ? 'sel' : '', q === p ? 'cur' : ''].filter(Boolean).join(' ');
+  });
   const li = [...document.querySelectorAll('#fileList li')].find((x) => join(S.dir, x.dataset.name) === p);
-  if (li) { li.className = 'sel'; li.scrollIntoView({ block: 'nearest' }); }
-  updateCounter();
+  if (li) li.scrollIntoView({ block: 'nearest' });
+  updateCounter(); updateCountLine();
   info = await api.info(p); if (S.sel !== p) return;
+  paintInfo();
+}
+function paintInfo() {
   $('noSel').hidden = true; $('infoBody').hidden = false;
-  $('miniPrev').style.display = S.view === 'map' ? 'block' : 'none'; $('miniPrev').src = full(p);
+  $('miniPrev').style.display = S.view === 'map' ? 'block' : 'none'; $('miniPrev').src = full(info.path);
   $('iName').textContent = info.name; $('iTime').textContent = info.taken || '未知';
-  $('iLoc').textContent = info.lat !== undefined && info.lat !== null ? (info.address || `${info.lat.toFixed(5)}, ${info.lng.toFixed(5)}`) : '无 GPS 信息';
+  if (info.lat !== undefined && info.lat !== null) {
+    let loc = info.address || `${Number(info.lat).toFixed(5)}, ${Number(info.lng).toFixed(5)}`;
+    if (info.locationSource === 'manual') loc += '（手工）';
+    $('iLoc').textContent = loc;
+  } else $('iLoc').textContent = '无 GPS 信息';
+  $('clearLoc').hidden = info.locationSource !== 'manual';
   $('iCamRow').hidden = !info.camera; $('iCam').textContent = info.camera;
   $('note').value = info.note; $('saved').textContent = ''; renderChips();
 }
@@ -137,7 +203,7 @@ async function flush() { if (saveTimer) await persist(); }
 $('del').onclick = async () => {
   if (!info) return; const p = info.path; const ok = await api.del(p); if (!ok) return;
   const fl = filtered(); const idx = fl.findIndex((i) => join(S.dir, i.name) === p);
-  S.items = S.items.filter((i) => join(S.dir, i.name) !== p); S.points = S.points.filter((x) => x.path !== p); info = null; S.sel = null; saveTimer = null;
+  S.items = S.items.filter((i) => join(S.dir, i.name) !== p); S.points = S.points.filter((x) => x.path !== p); S.selected.delete(p); if (S.anchor === p) S.anchor = null; info = null; S.sel = null; saveTimer = null;
   $('infoBody').hidden = true; $('noSel').hidden = false; renderList();
   const nf = filtered(); if (nf.length) select(join(S.dir, nf[Math.min(idx, nf.length - 1)].name)); else { $('big').hidden = true; $('empty').hidden = false; $('empty').textContent = '没有图片了'; }
   if (S.view === 'map') drawMap();
@@ -172,7 +238,8 @@ $('tmAdd').onclick = () => { const t = menuTag; hideMenus(); if (!t || !info || 
 $('tmDeleteAll').onclick = () => { const t = menuTag; if (t) deleteTagFromAll(t); };
 
 // 筛选
-$('filterBtn').onclick = () => { $('filterPanel').hidden = !$('filterPanel').hidden; renderFTags(); };
+function closeFilter() { $('filterPanel').hidden = true; }
+$('filterBtn').onclick = (e) => { e.stopPropagation(); const open = $('filterPanel').hidden; $('filterPanel').hidden = !open; if (open) renderFTags(); };
 function renderFTags() { const b = $('fTags'); b.innerHTML = ''; S.tags.forEach((t) => { const c = document.createElement('span'); c.className = 'chip' + (S.filter.tags.has(t) ? ' on' : ''); c.textContent = t;
   c.onclick = () => { S.filter.tags.has(t) ? S.filter.tags.delete(t) : S.filter.tags.add(t); renderFTags(); renderList(); }; b.appendChild(c); }); if (!S.tags.length) b.textContent = '（暂无标签）'; }
 $('fNote').onchange = (e) => { S.filter.note = e.target.checked; renderList(); };
@@ -200,10 +267,110 @@ $('openBtn').onclick = () => openCurrent();
 
 $('fmRename').onclick = () => { const p = menuFile; hideMenus(); if (p) startRename(p); };
 $('fmReveal').onclick = () => { const p = menuFile; hideMenus(); if (p) api.reveal(p); };
+$('fmBatch').onclick = () => { hideMenus(); openBatch(); };
+$('batchBtn').onclick = () => openBatch();
 addEventListener('mousedown', (e) => {
+  if (!$('filterPanel').hidden && !e.target.closest('.filter-wrap')) closeFilter();
+  if (!$('tagHelp').hidden && !e.target.closest('.sec-head')) hideTagHelp();
   if (!$('tagMenu').hidden && !e.target.closest('#tagMenu')) hideMenus();
   else if (!$('fileMenu').hidden && !e.target.closest('#fileMenu')) hideMenus();
 });
+function hideTagHelp() { $('tagHelp').hidden = true; }
+$('tagHelpBtn').onclick = (e) => { e.stopPropagation(); $('tagHelp').hidden = !$('tagHelp').hidden; };
+$('clearLoc').onclick = async () => {
+  if (!info) return;
+  const r = await api.clearManualLocation(info.path);
+  if (!r || !r.ok) { if (r && r.error) alert(r.error); return; }
+  info = r.info; paintInfo();
+  if (S.dir) await scanDir(S.dir);
+  $('saved').textContent = '已清除手工位置' + (info.lat != null ? '，已恢复为照片原有定位' : '');
+};
+
+let batchMap = null, batchMarker = null, batchAdds = new Set();
+function closeBatch() { $('batchDlg').hidden = true; }
+function openBatch() {
+  if (S.selected.size <= 1) return;
+  hideMenus(); closeFilter();
+  $('batchTitle').textContent = `批量编辑（已选 ${S.selected.size} 张）`;
+  batchAdds = new Set();
+  renderBatchChips();
+  $('batchLat').value = $('batchLng').value = $('batchAddr').value = '';
+  $('locMissing').checked = true;
+  $('batchDlg').hidden = false;
+  setTimeout(initBatchMap, 60);
+}
+function renderBatchChips() {
+  const box = $('batchChips'); box.innerHTML = '';
+  const all = new Set([...S.tags, ...batchAdds]);
+  if (!all.size) { box.textContent = '（暂无标签，可在下方输入）'; return; }
+  all.forEach((t) => {
+    const c = document.createElement('span'); c.className = 'chip' + (batchAdds.has(t) ? ' on' : ''); c.textContent = t;
+    c.onclick = () => { batchAdds.has(t) ? batchAdds.delete(t) : batchAdds.add(t); renderBatchChips(); };
+    box.appendChild(c);
+  });
+}
+function addBatchTag() { const t = $('batchNewTag').value.trim(); if (!t) return; batchAdds.add(t); $('batchNewTag').value = ''; renderBatchChips(); }
+$('batchAddTag').onclick = addBatchTag;
+$('batchNewTag').onkeydown = (e) => e.key === 'Enter' && addBatchTag();
+function placeBatchMarker(gcjLat, gcjLng) {
+  if (batchMarker) batchMarker.setLatLng([gcjLat, gcjLng]);
+  else batchMarker = L.marker([gcjLat, gcjLng]).addTo(batchMap);
+}
+function initBatchMap() {
+  if (!batchMap) {
+    batchMap = L.map('batchMap', { zoomControl: true }).setView([35, 105], 4);
+    L.tileLayer('https://webrd0{s}.is.autonavi.com/appmaptile?lang=zh_cn&size=1&scale=1&style=8&x={x}&y={y}&z={z}', { subdomains: '1234', maxZoom: 18, attribution: '© 高德地图' }).addTo(batchMap);
+    batchMap.on('click', (ev) => {
+      const [wgsLng, wgsLat] = api.gcjToWgs(ev.latlng.lng, ev.latlng.lat);
+      $('batchLat').value = wgsLat.toFixed(6);
+      $('batchLng').value = wgsLng.toFixed(6);
+      placeBatchMarker(ev.latlng.lat, ev.latlng.lng);
+    });
+  }
+  batchMap.invalidateSize();
+  const pt = S.points.find((x) => S.selected.has(x.path));
+  if (pt) {
+    batchMap.setView([pt.lat, pt.lng], 12);
+    placeBatchMarker(pt.lat, pt.lng);
+  } else batchMap.setView([35, 105], 4);
+}
+function syncBatchMarkerFromInputs() {
+  const lat = parseFloat($('batchLat').value), lng = parseFloat($('batchLng').value);
+  if (!Number.isFinite(lat) || !Number.isFinite(lng) || !batchMap) return;
+  const [gLng, gLat] = api.wgsToGcj(lng, lat);
+  batchMap.setView([gLat, gLng], Math.max(batchMap.getZoom(), 10));
+  placeBatchMarker(gLat, gLng);
+}
+$('batchLat').onchange = $('batchLng').onchange = syncBatchMarkerFromInputs;
+$('batchClose').onclick = $('batchCancel').onclick = closeBatch;
+$('batchDlg').onclick = (e) => { if (e.target.id === 'batchDlg') closeBatch(); };
+$('batchApply').onclick = async () => {
+  const files = [...S.selected];
+  const latV = $('batchLat').value.trim(), lngV = $('batchLng').value.trim();
+  let locMode = 'none';
+  if (latV || lngV) {
+    const lat = parseFloat(latV), lng = parseFloat(lngV);
+    if (!Number.isFinite(lat) || !Number.isFinite(lng)) { alert('请输入有效的经纬度，或在地图上选点'); return; }
+    locMode = $('locOverwrite').checked ? 'overwrite' : 'missing';
+  }
+  if (!batchAdds.size && locMode === 'none') { alert('请先选择要添加的标签，或设置位置'); return; }
+  await flush();
+  const r = await api.batchEdit(files, { tags: [...batchAdds], locMode, lat: locMode === 'none' ? null : parseFloat(latV), lng: locMode === 'none' ? null : parseFloat(lngV), address: $('batchAddr').value.trim() });
+  if (!r || r.cancelled) return;
+  if (r.error) { alert(r.error); return; }
+  closeBatch();
+  if (S.dir) {
+    const list = await api.list(S.dir);
+    S.items = list.items; S.tags = list.tags;
+    await scanDir(S.dir);
+  }
+  if (S.sel) await select(S.sel, { keepMulti: true });
+  const bits = [];
+  if (r.tagged) bits.push(`为 ${r.tagged} 张添加了标签`);
+  if (r.located) bits.push(`为 ${r.located} 张写入了位置`);
+  if (r.skippedGps) bits.push(`跳过 ${r.skippedGps} 张已有位置的照片`);
+  $('saved').textContent = bits.join('，') || '没有需要更改的内容';
+};
 
 async function startRename(filePath) {
   await flush();
@@ -234,6 +401,8 @@ function applyRenamed(oldPath, newPath, newName) {
   if (it) it.name = newName;
   S.points.forEach((p) => { if (p.path === oldPath) { p.path = newPath; p.name = newName; } });
   if (S.sel === oldPath) S.sel = newPath;
+  if (S.anchor === oldPath) S.anchor = newPath;
+  if (S.selected.has(oldPath)) { S.selected.delete(oldPath); S.selected.add(newPath); }
   if (info && info.path === oldPath) { info.path = newPath; info.name = newName; $('iName').textContent = newName; }
   renderList();
 }

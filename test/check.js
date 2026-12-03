@@ -1,6 +1,6 @@
 // 无界面检查：node test/check.js （需先用 make-images.py 生成 /tmp/pm-test/photos）
 const fs = require('fs'), path = require('path'), assert = require('assert');
-const notes = require('../src/notes'), sc = require('../src/scanner'), { wgs84ToGcj02 } = require('../src/gcj');
+const notes = require('../src/notes'), sc = require('../src/scanner'), { wgs84ToGcj02, gcj02ToWgs84 } = require('../src/gcj');
 
 const trashDir = '/tmp/pm-test/trash';
 function resetTrash() { fs.rmSync(trashDir, { recursive: true, force: true }); fs.mkdirSync(trashDir, { recursive: true }); }
@@ -12,6 +12,16 @@ async function trash(p) {
 
 (async () => {
   const [lng, lat] = wgs84ToGcj02(116.4074, 39.9042); assert(Math.abs(lng - 116.4137) < 0.003 && Math.abs(lat - 39.9059) < 0.003, 'gcj');
+  const [backLng, backLat] = gcj02ToWgs84(lng, lat);
+  assert(Math.abs(backLng - 116.4074) < 2e-5 && Math.abs(backLat - 39.9042) < 2e-5, 'gcj inverse');
+
+  // 手工位置优先于 EXIF
+  const man = notes.effectiveLocation({ latitude: 31.2, longitude: 121.4, location_source: 'manual', address: '外滩' }, { lat: 39.9, lng: 116.4 });
+  assert.strictEqual(man.source, 'manual'); assert.strictEqual(man.lat, 31.2); assert.strictEqual(man.address, '外滩');
+  const ex = notes.effectiveLocation({ latitude: 31.2, longitude: 121.4 }, { lat: 39.9, lng: 116.4 });
+  assert.strictEqual(ex.source, 'exif'); assert.strictEqual(ex.lat, 39.9);
+  assert.ok(notes.shouldKeep({ tags: [], note: '', meta: { location_source: 'manual', latitude: 31.2, longitude: 121.4 } }), 'manual loc keeps md');
+
   const dir = process.argv[2] || '/tmp/pm-test/photos';
   const cache = {};
   const r = await sc.scan(dir, cache); const gps = Object.values(cache).filter((c) => c.lat !== undefined);
@@ -152,6 +162,19 @@ async function trash(p) {
   assert.ok(css.includes('text-overflow:ellipsis') || css.includes('text-overflow: ellipsis'), 'ellipsis in css');
   const html = fs.readFileSync(path.join(__dirname, '../src/index.html'), 'utf8');
   assert.ok(html.includes('打开图片') && html.includes('选择目录') && html.includes('从这张图片移除') && html.includes('从所有图片删除'));
+  assert.ok(html.includes('tagHelpBtn') && html.includes('id="tagHelp"') && !html.includes('hint muted'), 'tag help popover, no always-visible hint');
+  assert.ok(html.includes('batchDlg') && html.includes('批量编辑') && html.includes('清除手工位置') && html.includes('filter-wrap'));
+  assert.ok(css.includes('calc(100% + 6px)') && !css.includes('top:84px'), 'filter popover below button');
+
+  // 手工位置写入 md 并覆盖读取
+  notes.configure({ mode: 'sidecar', unifiedDir: '' });
+  const f5 = path.join(dir, 'NOGPS_001.jpg');
+  await notes.save(f5, { tags: ['手工'], note: '', meta: { latitude: 31.2304, longitude: 121.4737, location_source: 'manual', address: '上海' } }, trash);
+  const txt5 = fs.readFileSync(notes.mdPath(f5), 'utf8');
+  assert.ok(txt5.includes('location_source: "manual"') || txt5.includes("location_source: 'manual'") || txt5.includes('location_source: "manual"'));
+  const loc5 = notes.effectiveLocation(notes.read(f5).meta, { lat: 1, lng: 2 });
+  assert.strictEqual(loc5.source, 'manual'); assert.strictEqual(loc5.address, '上海');
+
 
   console.log('OK');
 })().catch((e) => { console.error(e); process.exit(1); });

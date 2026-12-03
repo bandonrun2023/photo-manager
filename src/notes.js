@@ -47,6 +47,23 @@ function parse(text) {
   return out;
 }
 
+function num(v) {
+  if (v === undefined || v === null || v === '') return null;
+  const n = Number(v);
+  return Number.isFinite(n) ? n : null;
+}
+// 手工写在 md 里的位置优先于照片 EXIF
+function effectiveLocation(meta = {}, exif = {}) {
+  const mlat = num(meta.latitude), mlng = num(meta.longitude);
+  const elat = num(exif.lat != null ? exif.lat : exif.latitude);
+  const elng = num(exif.lng != null ? exif.lng : exif.longitude);
+  const addr = meta.address ? String(meta.address) : '';
+  if (meta.location_source === 'manual' && mlat != null && mlng != null) return { lat: mlat, lng: mlng, address: addr, source: 'manual' };
+  if (elat != null && elng != null) return { lat: elat, lng: elng, address: addr, source: 'exif' };
+  if (mlat != null && mlng != null) return { lat: mlat, lng: mlng, address: addr, source: 'md' };
+  return null;
+}
+
 function shouldKeep(info) {
   if ((info.tags && info.tags.length) || (info.note && info.note.trim())) return true;
   const M = info.meta || {};
@@ -113,7 +130,7 @@ function render(photo, info) {
   if (mode === 'unified') lines.push('path: ' + q(photo));
   const M = Object.assign({}, info.meta || {});
   if (mode !== 'unified') delete M.path;
-  const order = ['taken', 'latitude', 'longitude', 'address', 'camera'];
+  const order = ['taken', 'latitude', 'longitude', 'location_source', 'address', 'camera'];
   const seen = new Set(['file', 'path', 'tags']);
   for (const k of order) {
     const v = M[k];
@@ -289,5 +306,5 @@ module.exports = {
   SIDE, parse, configure, getConfig, pathKey, shortHash, sidecarPath,
   findMd, allocMd, mdPath, read, save, shouldKeep, render,
   listScope, collectTags, countTag, removeTag, planMove, moveTo, displayOf,
-  renamePhoto,
+  renamePhoto, effectiveLocation, num,
 };

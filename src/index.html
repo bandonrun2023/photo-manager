@@ -17,17 +17,23 @@
 <main>
   <aside id="left">
     <div class="lhead">
-      <button id="up">← 上一级</button><div id="dirPath" class="path small"></div>
-      <button id="filterBtn">筛选</button>
-      <div id="filterPanel" hidden>
-        <div class="fl-title">标签</div><div id="fTags" class="chips"></div>
-        <label><input type="checkbox" id="fNote"> 只看有笔记的</label>
-        <label><input type="checkbox" id="fGps"> 只看有位置的</label>
-        <button id="fClear">清除筛选</button>
+      <div class="lrow">
+        <button id="up">← 上一级</button>
+        <button id="batchBtn" hidden>批量编辑</button>
+        <div class="filter-wrap">
+          <button id="filterBtn">筛选</button>
+          <div id="filterPanel" hidden>
+            <div class="fl-title">标签</div><div id="fTags" class="chips"></div>
+            <label><input type="checkbox" id="fNote"> 只看有笔记的</label>
+            <label><input type="checkbox" id="fGps"> 只看有位置的</label>
+            <button id="fClear">清除筛选</button>
+          </div>
+        </div>
       </div>
+      <div id="dirPath" class="path small"></div>
       <div id="count" class="muted"></div>
     </div>
-    <ul id="fileList"></ul>
+    <ul id="fileList" tabindex="0"></ul>
   </aside>
   <section id="center">
     <div id="listView">
@@ -42,11 +48,19 @@
       <img id="miniPrev" alt="">
       <div id="iName" class="fname"></div>
       <div class="kv"><b>拍摄时间：</b><span id="iTime"></span></div>
-      <div class="kv"><b>地点：</b><span id="iLoc"></span></div>
+      <div class="kv"><b>地点：</b><span id="iLoc"></span> <button id="clearLoc" type="button" class="linkish" hidden>清除手工位置</button></div>
       <div class="kv" id="iCamRow"><b>相机：</b><span id="iCam"></span></div>
-      <h4>标签</h4>
+      <div class="sec-head">
+        <h4>标签</h4>
+        <button type="button" id="tagHelpBtn" class="help-btn" title="标签说明" aria-label="标签说明">
+          <svg viewBox="0 0 16 16" width="16" height="16" aria-hidden="true">
+            <circle cx="8" cy="8" r="6.2" fill="none" stroke="currentColor" stroke-width="1.4"/>
+            <text x="8" y="11.5" text-anchor="middle" font-size="10" font-weight="700" font-family="Georgia,Times,serif" fill="currentColor">?</text>
+          </svg>
+        </button>
+        <div id="tagHelp" class="popover" hidden>蓝色标签属于当前照片：点 × 或右键「从这张图片移除」只取消这张照片的标签（若这张照片不再有标签和笔记，对应 md 会移到回收站）。灰色描边标签尚未加到这张照片，点击即可添加。右键「从所有图片删除」会在确认后从全部笔记中移除该标签。</div>
+      </div>
       <div id="tagChips" class="chips"></div>
-      <div class="hint muted">蓝色标签属于当前照片：点 × 或右键「从这张图片移除」只取消这张照片的标签（若这张照片不再有标签和笔记，对应 md 会移到回收站）。灰色描边标签尚未加到这张照片，点击即可添加。右键「从所有图片删除」会在确认后从全部笔记中移除该标签。</div>
       <div class="addtag"><input id="newTag" placeholder="输入新标签..."><button id="addTag" class="primary">+ 添加</button></div>
       <h4>笔记</h4><textarea id="note" placeholder="在这里写笔记..."></textarea>
       <div id="saved" class="muted"></div>
@@ -79,9 +93,28 @@
   <button id="tmDeleteAll">从所有图片删除</button>
 </div>
 <div id="fileMenu" class="menu" hidden>
+  <button id="fmBatch">批量编辑</button>
   <button id="fmRename">重命名</button>
   <button id="fmReveal">在文件夹中显示</button>
 </div>
+<div id="batchDlg" hidden><div class="box batch-box">
+  <div class="mhead"><b id="batchTitle">批量编辑</b><button id="batchClose" type="button">×</button></div>
+  <h4>添加标签</h4>
+  <p class="muted">选中的标签会添加到所有已选照片（不会去掉它们已有的标签）。</p>
+  <div id="batchChips" class="chips"></div>
+  <div class="addtag"><input id="batchNewTag" placeholder="输入新标签..."><button id="batchAddTag" type="button" class="primary">+ 添加</button></div>
+  <h4>设置位置</h4>
+  <p class="muted">在地图上点击选点（高德底图，保存为 WGS84），或直接输入经纬度。只写入笔记文件，不会修改原始照片。</p>
+  <div class="addtag">
+    <label>纬度 <input id="batchLat" placeholder="如 39.9042"></label>
+    <label>经度 <input id="batchLng" placeholder="如 116.4074"></label>
+  </div>
+  <div class="addtag"><input id="batchAddr" placeholder="地址（可选）"></div>
+  <div id="batchMap"></div>
+  <label class="opt"><input type="radio" name="locmode" id="locMissing" value="missing" checked> 只填没有位置的照片</label>
+  <label class="opt"><input type="radio" name="locmode" id="locOverwrite" value="overwrite"> 覆盖已有位置</label>
+  <div class="set-actions"><button id="batchCancel" type="button">取消</button><button id="batchApply" type="button" class="primary">应用</button></div>
+</div></div>
 <script src="../node_modules/leaflet/dist/leaflet.js"></script>
 <script src="../node_modules/leaflet.markercluster/dist/leaflet.markercluster.js"></script>
 <script src="renderer.js"></script>
