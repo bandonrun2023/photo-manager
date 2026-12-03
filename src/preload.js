@@ -8,6 +8,7 @@ contextBridge.exposeInMainWorld('api', {
   settings: inv('settings'), applySettings: inv('apply-settings'), deleteTag: inv('delete-tag'),
   openFile: inv('open-file'), reveal: inv('reveal'), rename: inv('rename'),
   clearManualLocation: inv('clear-manual-location'),
+  relinkScan: inv('relink-scan'), relinkApply: inv('relink-apply'), notesRelocate: inv('notes-relocate'),
   aiGet: inv('ai-get'), aiSet: inv('ai-set'), aiClearKey: inv('ai-clear-key'), aiTest: inv('ai-test'),
   agentSend: inv('agent-send'), agentStop: inv('agent-stop'), agentClear: inv('agent-clear'), agentConfirm: inv('agent-confirm'), agentCancelPlan: inv('agent-cancel-plan'),
   onAgentEvent: (cb) => ipcRenderer.on('agent-event', (_e, evt) => cb(evt)),

@@ -1,13 +1,13 @@
 {
   "name": "photo-manager",
   "productName": "图片管理器",
-  "version": "1.1.0",
+  "version": "1.1.1",
   "description": "图片管理器：标签、笔记、位置以 Markdown 保存在本地",
   "main": "src/main.js",
   "author": "Hi Jack",
   "scripts": {
     "start": "electron .",
-    "test": "node test/check.js",
+    "test": "node test/check.js && node test/relink-check.js",
     "dist:win": "electron-builder --win nsis --x64",
     "dist:mac": "electron-builder --mac dmg --arm64"
   },

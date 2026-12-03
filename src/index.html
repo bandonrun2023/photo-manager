@@ -15,6 +15,7 @@
     <span id="curPath" class="path"></span>
   </div>
 </header>
+<div id="notesBanner" hidden><span id="notesBannerText">找不到「图片笔记」文件夹，标签和笔记暂时无法读取或保存。</span> <button id="nmBannerBtn">重新选择位置…</button></div>
 <main>
   <aside id="left">
     <div class="lhead">
@@ -102,9 +103,29 @@
   </div>
   <div class="ai-actions"><button id="aiSave" type="button">保存 AI 配置</button><button id="aiTest" type="button">测试连接</button><button id="aiClearKey" type="button">清除 Key</button><span id="aiStatus" class="muted"></span></div>
   <p class="muted">Key 使用系统加密（Electron safeStorage）保存在本机，不会写入笔记 md，也不会出现在日志里。留空 Key 表示保持已保存的 Key 不变。</p>
+  <h4>照片被移动后</h4>
+  <p class="muted">笔记里记录了照片路径和内容指纹。照片在外面被移到别的文件夹后，打开新文件夹时会自动提示重新关联；也可手动检查：</p>
+  <button id="relinkCheckBtn">检查当前文件夹里被移动过的照片</button>
   <h4>其他</h4>
   <button id="exportBtn">导出当前文件夹的笔记…</button>
   <div class="set-actions"><button id="setCancel">取消</button><button id="setSave" class="primary">保存</button></div>
+</div></div>
+<div id="relinkDlg" hidden><div class="box settings-box relink-box">
+  <div class="mhead"><b>发现被移动的照片</b><button id="relinkClose">×</button></div>
+  <p id="relinkIntro" class="muted"></p>
+  <div id="relinkStrongWrap" hidden><h4>可确认关联（照片内容指纹一致）</h4><div id="relinkStrong" class="rl-list"></div></div>
+  <div id="relinkWeakWrap" hidden><h4>需要你自己判断（弱匹配，不会批量执行）</h4><div id="relinkWeak" class="rl-list"></div></div>
+  <div id="relinkAmbWrap" hidden><h4>已跳过（不明确）</h4><div id="relinkAmb" class="rl-list"></div></div>
+  <div id="relinkMsg" class="muted"></div>
+  <div class="set-actions"><button id="relinkLater">稍后</button><button id="relinkOk" class="primary">确认执行</button></div>
+</div></div>
+<div id="notesMissingDlg" hidden><div class="box settings-box">
+  <div class="mhead"><b>找不到「图片笔记」文件夹</b><button id="nmClose">×</button></div>
+  <p>设置里记录的笔记文件夹已经不存在，可能被移动或改名了：</p>
+  <p><code id="nmOld"></code></p>
+  <p class="muted">不用担心：照片和笔记都没有被改动。笔记里记录的是照片路径，只要告诉我「图片笔记」现在在哪，所有关联会自动恢复。在找到之前，不会在旧位置新建空文件夹，也不会保存新的标签和笔记。</p>
+  <div id="nmSuggestWrap" hidden><h4>可能是这里（点「使用」前请确认）</h4><div id="nmSuggest" class="rl-list"></div></div>
+  <div class="set-actions"><button id="nmLater">暂不处理</button><button id="nmPick" class="primary">选择新位置…</button></div>
 </div></div>
 <div id="tagMenu" class="menu" hidden>
   <button id="tmRemove">从这张图片移除</button>
@@ -118,6 +139,7 @@
 <script src="../node_modules/leaflet/dist/leaflet.js"></script>
 <script src="../node_modules/leaflet.markercluster/dist/leaflet.markercluster.js"></script>
 <script src="gcj.js"></script>
+<script src="relink-ui.js"></script>
 <script src="renderer.js"></script>
 <script src="agent-ui.js"></script>
 </body></html>

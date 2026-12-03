@@ -67,6 +67,10 @@ async function trash(p) {
   fs.mkdirSync(other, { recursive: true });
   fs.copyFileSync(f, path.join(other, 'IMG_北京_000.jpg'));
   notes.configure({ mode: 'unified', unifiedDir: uni });
+  // 1.1.1：统一文件夹不存在时不再默默新建
+  await assert.rejects(() => notes.save(f, { tags: ['x'], note: 'n', meta }, trash), (e) => e.code === 'NOTES_DIR_MISSING');
+  assert.ok(!fs.existsSync(uni), '不应在旧位置新建空文件夹');
+  fs.mkdirSync(uni, { recursive: true });
   const f2 = path.join(other, 'IMG_北京_000.jpg');
   await notes.save(f, { tags: ['旅行'], note: 'A 目录', meta }, trash);
   await notes.save(f2, { tags: ['其他'], note: 'B 目录', meta }, trash);

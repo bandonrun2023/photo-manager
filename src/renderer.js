@@ -35,6 +35,7 @@ async function openDir(dir, keepSel) {
   S.dir = dir; const r = await api.list(dir);
   S.items = r.items; S.tags = r.tags; S.parent = r.parent; S.nDirs = r.dirs;
   if (r.notesMode) S.notesMode = r.notesMode; if (r.notesDir != null) S.notesDir = r.notesDir;
+  try { if (window.pmRelink) window.pmRelink.afterList(r, dir); } catch (e) { pmLog(e); }
   if (!keepSel) S.sel = null;
   $('curPath').textContent = dir; $('dirPath').textContent = dir; $('dirPath').title = dir;
   $('empty').hidden = true; renderList();
@@ -181,6 +182,7 @@ $('note').oninput = () => { info.note = $('note').value; clearTimeout(saveTimer)
 async function persist() {
   clearTimeout(saveTimer); saveTimer = null; if (!info) return;
   const r = await api.save(info.path, info.tags, info.note);
+  if (r && r.notesMissing) { try { window.pmRelink.afterList(r, S.dir); window.pmRelink.showMissing(r); } catch (e) { pmLog(e); } $('saved').textContent = '未保存：找不到「图片笔记」文件夹'; return; }
   const it = S.items.find((i) => join(S.dir, i.name) === info.path);
   if (it) { it.tags = [...info.tags]; it.hasNote = !!info.note.trim(); }
   if (r && r.trashed) $('saved').textContent = '笔记和标签已清空，已将 md 文件移到回收站';
@@ -378,7 +380,7 @@ try { bindCritical(); } catch (e) { pmLog(e); }
     S.notesMode = r.notesMode || 'sidecar'; S.notesDir = r.notesDir || '';
     window.__pmLastDir = r.lastDir || '';
     if (r.lastDir) await openDir(r.lastDir);
-    else { $('curPath').textContent = '未选择目录'; $('empty').hidden = false; }
+    else { $('curPath').textContent = '未选择目录'; $('empty').hidden = false; try { if (window.pmRelink) window.pmRelink.afterList(r, ''); } catch (e) { pmLog(e); } }
   } catch (e) {
     pmLog(e);
     try {

@@ -3,20 +3,23 @@
 //   unified：用户指定的统一文件夹；文件名为 <原文件名>.md，frontmatter 里用 path 记录照片绝对路径；
 //             若统一文件夹里已有同名但 path 不同的文件，则写成 <原文件名>.<8位哈希>.md
 const fs = require('fs'), path = require('path'), crypto = require('crypto');
+const fpr = require('./fingerprint');
 
 const SIDE = '.图片笔记';
-const AUTO_META = new Set(['file', 'path', 'taken', 'latitude', 'longitude', 'camera']);
+const AUTO_META = new Set(['file', 'path', 'taken', 'latitude', 'longitude', 'camera', 'size', 'hash']);
 const q = (s) => JSON.stringify(String(s));
 
 let mode = 'sidecar'; // 'sidecar' | 'unified'
 let unifiedDir = '';
-let index = null; // Map pathKey(photo) -> md 绝对路径
-let indexDir = '';
+// 索引：递归扫描统一文件夹，记录每个 md 的 path / 指纹。byPath: pathKey(photo) -> md；recs: md -> 记录
+let recs = null, byPath = null, indexDir = '';
+let mdCache = {}; // md 绝对路径 -> {mt, sz, rec}，由 main 持久化，避免每次打开都重新解析上千个 md
+let mdCacheDirty = false;
 
 function configure(opts = {}) {
   if (opts.mode === 'unified' || opts.mode === 'sidecar') mode = opts.mode;
   if (opts.unifiedDir != null) unifiedDir = String(opts.unifiedDir || '');
-  index = null; indexDir = '';
+  recs = null; byPath = null; indexDir = '';
 }
 function getConfig() { return { mode, unifiedDir }; }
 
@@ -75,21 +78,67 @@ function shouldKeep(info) {
   return false;
 }
 
+function setMdCache(obj) { mdCache = obj && typeof obj === 'object' ? obj : {}; mdCacheDirty = false; }
+function takeMdCacheIfDirty() { if (!mdCacheDirty) return null; mdCacheDirty = false; return mdCache; }
+function unifiedUsable() { return mode === 'unified' && !!unifiedDir && fs.existsSync(unifiedDir); }
+function notesDirMissing() { return mode === 'unified' && !!unifiedDir && !fs.existsSync(unifiedDir); }
+
+// 递归列出 md（跳过以 . 开头的目录和 node_modules），支持用户把 md 挪进子文件夹
+function walkMd(dir, depth, out) {
+  if (depth > 8) return out;
+  let ents; try { ents = fs.readdirSync(dir, { withFileTypes: true }); } catch { return out; }
+  for (const e of ents) {
+    const fp = path.join(dir, e.name);
+    if (e.isDirectory()) { if (e.name.startsWith('.') || e.name === 'node_modules') continue; walkMd(fp, depth + 1, out); }
+    else if (e.isFile() && e.name.toLowerCase().endsWith('.md')) out.push(fp);
+  }
+  return out;
+}
+function recOf(md, data) {
+  const M = data.meta || {};
+  return {
+    md, path: M.path ? String(M.path) : '', file: M.file ? String(M.file) : '',
+    size: num(M.size), hash: M.hash ? String(M.hash) : '', taken: M.taken ? String(M.taken) : '',
+    tags: data.tags || [],
+  };
+}
+function addRec(rec) {
+  recs.set(rec.md, rec);
+  if (rec.path) byPath.set(pathKey(rec.path), rec.md);
+}
 function buildIndex() {
-  index = new Map(); indexDir = unifiedDir;
-  if (!unifiedDir || !fs.existsSync(unifiedDir)) return;
-  let ents; try { ents = fs.readdirSync(unifiedDir); } catch { return; }
-  for (const name of ents) {
-    if (!name.toLowerCase().endsWith('.md')) continue;
-    const fp = path.join(unifiedDir, name);
+  recs = new Map(); byPath = new Map(); indexDir = unifiedDir;
+  if (!unifiedUsable()) return;
+  const alive = new Set();
+  for (const fp of walkMd(unifiedDir, 0, [])) {
+    alive.add(fp);
+    let st; try { st = fs.statSync(fp); } catch { continue; }
+    const c = mdCache[fp];
+    if (c && c.mt === st.mtimeMs && c.sz === st.size) { addRec(c.rec); continue; }
     try {
-      const p = parse(fs.readFileSync(fp, 'utf8')).meta.path;
-      if (p) index.set(pathKey(p), fp);
+      const rec = recOf(fp, parse(fs.readFileSync(fp, 'utf8')));
+      mdCache[fp] = { mt: st.mtimeMs, sz: st.size, rec }; mdCacheDirty = true;
+      addRec(rec);
     } catch { /* skip unreadable */ }
   }
+  for (const k of Object.keys(mdCache)) if (!alive.has(k) && isUnder(k, unifiedDir)) { delete mdCache[k]; mdCacheDirty = true; }
 }
 function ensureIndex() {
-  if (mode === 'unified' && unifiedDir && (index == null || indexDir !== unifiedDir)) buildIndex();
+  if (mode === 'unified' && unifiedDir && (recs == null || indexDir !== unifiedDir)) buildIndex();
+}
+// 打开文件夹时强制重扫（用户可能在外面移动/改过 md），有缓存所以很快
+function refreshIndex() { recs = null; ensureIndex(); }
+function reindexOne(md) {
+  ensureIndex(); if (!recs) return;
+  const old = recs.get(md);
+  if (old && old.path && byPath.get(pathKey(old.path)) === md) byPath.delete(pathKey(old.path));
+  recs.delete(md);
+  try {
+    const st = fs.statSync(md);
+    const rec = recOf(md, parse(fs.readFileSync(md, 'utf8')));
+    mdCache[md] = { mt: st.mtimeMs, sz: st.size, rec }; mdCacheDirty = true;
+    addRec(rec);
+  } catch { delete mdCache[md]; mdCacheDirty = true; }
 }
 
 function findMd(photo) {
@@ -97,9 +146,11 @@ function findMd(photo) {
     const p = sidecarPath(photo);
     return fs.existsSync(p) ? p : null;
   }
+  if (!unifiedUsable()) return null;
   ensureIndex();
-  const hit = index.get(pathKey(photo));
+  let hit = byPath.get(pathKey(photo));
   if (hit && fs.existsSync(hit)) return hit;
+  if (hit) { refreshIndex(); hit = byPath.get(pathKey(photo)); if (hit && fs.existsSync(hit)) return hit; } // md 被挪走了
   const candidate = path.join(unifiedDir, path.basename(photo) + '.md');
   if (fs.existsSync(candidate)) {
     try {
@@ -130,7 +181,7 @@ function render(photo, info) {
   if (mode === 'unified') lines.push('path: ' + q(photo));
   const M = Object.assign({}, info.meta || {});
   if (mode !== 'unified') delete M.path;
-  const order = ['taken', 'latitude', 'longitude', 'location_source', 'address', 'camera'];
+  const order = ['taken', 'latitude', 'longitude', 'location_source', 'address', 'camera', 'size', 'hash'];
   const seen = new Set(['file', 'path', 'tags']);
   for (const k of order) {
     const v = M[k];
@@ -146,16 +197,16 @@ function render(photo, info) {
 }
 
 function remember(photo, md) {
-  if (mode === 'unified' && unifiedDir) {
-    ensureIndex();
-    index.set(pathKey(photo), md);
-  }
+  if (mode === 'unified' && unifiedDir) reindexOne(md);
 }
 function forget(photo, md) {
-  if (index) {
-    if (photo) index.delete(pathKey(photo));
-    if (md) for (const [k, v] of index) if (v === md) index.delete(k);
+  if (!recs) return;
+  if (md) {
+    const old = recs.get(md);
+    if (old && old.path && byPath.get(pathKey(old.path)) === md) byPath.delete(pathKey(old.path));
+    recs.delete(md); delete mdCache[md]; mdCacheDirty = true;
   }
+  if (photo) byPath.delete(pathKey(photo));
 }
 
 async function removeFile(p, trashFn) {
@@ -169,7 +220,19 @@ async function removeFile(p, trashFn) {
   }
 }
 
+// 统一文件夹缺失时绝不默默新建，以免在旧位置生成一个空的笔记文件夹
+class NotesDirMissing extends Error { constructor(d) { super('笔记文件夹不存在：' + d + '。请在设置里重新选择「图片笔记」的新位置。'); this.code = 'NOTES_DIR_MISSING'; } }
+function assertWritable() { if (notesDirMissing()) throw new NotesDirMissing(unifiedDir); }
+
+// 统一模式下给 md 补上照片指纹（只读照片）。照片读不到就不写。
+function withFingerprint(photo, meta) {
+  if (mode !== 'unified') return meta;
+  try { const f = fpr.fastHashSync(photo); return Object.assign({}, meta, { size: f.size, hash: f.hash }); }
+  catch { return meta; }
+}
+
 async function save(photo, info, trashFn) {
+  assertWritable();
   const dest = allocMd(photo);
   if (!shouldKeep(info)) {
     const existing = findMd(photo);
@@ -177,7 +240,7 @@ async function save(photo, info, trashFn) {
     return { trashed: !!existing, path: existing || dest, display: displayOf(existing || dest) };
   }
   fs.mkdirSync(path.dirname(dest), { recursive: true });
-  fs.writeFileSync(dest, render(photo, info), 'utf8');
+  fs.writeFileSync(dest, render(photo, Object.assign({}, info, { meta: withFingerprint(photo, info.meta || {}) })), 'utf8');
   remember(photo, dest);
   return { trashed: false, path: dest, display: displayOf(dest) };
 }
@@ -191,26 +254,12 @@ function displayOf(md) {
 function listScope(openDir) {
   const out = [];
   if (mode === 'unified' && unifiedDir) {
+    if (!unifiedUsable()) return out;
     ensureIndex();
-    const seen = new Set();
-    for (const [key, md] of index) {
-      if (!fs.existsSync(md) || seen.has(md)) continue;
-      seen.add(md);
-      try {
-        const data = parse(fs.readFileSync(md, 'utf8'));
-        const photo = data.meta.path || key;
-        out.push({ photo, md, data });
-      } catch { /* skip */ }
+    for (const [md, rec] of recs) {
+      if (!fs.existsSync(md)) continue;
+      try { const data = parse(fs.readFileSync(md, 'utf8')); out.push({ photo: data.meta.path || '', md, data }); } catch { /* skip */ }
     }
-    // 也扫一遍目录，收录尚未进索引的（例如缺 path 的文件）
-    try {
-      for (const name of fs.readdirSync(unifiedDir)) {
-        if (!name.toLowerCase().endsWith('.md')) continue;
-        const md = path.join(unifiedDir, name);
-        if (seen.has(md)) continue;
-        try { out.push({ photo: parse(fs.readFileSync(md, 'utf8')).meta.path || '', md, data: parse(fs.readFileSync(md, 'utf8')) }); } catch {}
-      }
-    } catch {}
     return out;
   }
   if (!openDir) return out;
@@ -230,6 +279,10 @@ function listScope(openDir) {
 
 function collectTags(openDir) {
   const s = new Set();
+  if (mode === 'unified' && unifiedDir) {
+    if (unifiedUsable()) { ensureIndex(); for (const rec of recs.values()) rec.tags.forEach((t) => s.add(String(t))); }
+    return [...s];
+  }
   for (const it of listScope(openDir)) (it.data.tags || []).forEach((t) => s.add(String(t)));
   return [...s];
 }
@@ -313,9 +366,155 @@ function takeMd(photo) {
   return data;
 }
 
+
+// ───────────── 照片被移动后重新关联 md ─────────────
+const sameName = (a, b) => path.basename(String(a)).toLowerCase() === path.basename(String(b)).toLowerCase();
+
+function orphanRecords() {
+  ensureIndex();
+  const out = [];
+  if (!recs) return out;
+  for (const rec of recs.values()) {
+    if (!rec.path) continue;
+    let ok = false; try { ok = fs.existsSync(rec.path); } catch { /* 当作不存在 */ }
+    if (!ok) out.push(rec);
+  }
+  return out;
+}
+
+// files: 当前文件夹里的照片绝对路径；opts.hashOf(file) -> {size, hash}（可带缓存）；opts.takenOf(file) -> 拍摄时间
+// 返回 { strong, weak, ambiguous }。只读，不写任何文件。
+//   strong    指纹一致且双向唯一，可一键确认
+//   weak      没有指纹可比（老 md）或指纹不一致，仅文件名等线索一致；需要逐条手动确认
+//   ambiguous 一对多/多对一，不处理，只提示
+async function findRelinks(files, opts = {}) {
+  const res = { strong: [], weak: [], ambiguous: [] };
+  if (!unifiedUsable()) return res;
+  refreshIndex();
+  const unmatched = [];
+  for (const f of files) {
+    if (byPath.get(pathKey(f)) && fs.existsSync(byPath.get(pathKey(f)))) continue;
+    let st; try { st = fs.statSync(f); } catch { continue; }
+    if (!st.isFile()) continue;
+    unmatched.push({ f, size: st.size, name: path.basename(f), taken: opts.takenOf ? (opts.takenOf(f) || '') : '' });
+  }
+  if (!unmatched.length) return res;
+  const orphans = orphanRecords();
+  if (!orphans.length) return res;
+  const hashOf = opts.hashOf || ((f) => fpr.fastHashSync(f));
+
+  const strongOf = new Map(), weakOf = new Map(); // photo f -> recs[]
+  for (const P of unmatched) {
+    const sizeCands = orphans.filter((r) => r.size != null && r.size === P.size && r.hash);
+    let h = null;
+    if (sizeCands.length) { try { h = (await hashOf(P.f)).hash; } catch { h = null; } }
+    const strong = h ? sizeCands.filter((r) => r.hash === h) : [];
+    if (strong.length) { strongOf.set(P.f, strong); continue; }
+    const weak = orphans.filter((r) => {
+      if (!sameName(r.path || r.file, P.name)) return false;
+      const legacy = !r.hash;
+      const sizeEq = r.size != null && r.size === P.size;
+      const takenEq = !!r.taken && !!P.taken && r.taken === P.taken;
+      if (r.size != null && r.size !== P.size && !takenEq) return false;
+      return legacy || sizeEq || takenEq;
+    });
+    if (weak.length) weakOf.set(P.f, weak);
+  }
+  const claimCount = (map) => { const m = new Map(); for (const rs of map.values()) for (const r of rs) m.set(r.md, (m.get(r.md) || 0) + 1); return m; };
+  const sc = claimCount(strongOf), wc = claimCount(weakOf);
+  const mk = (kind, f, r, reason) => ({ kind, md: r.md, mdName: path.basename(r.md), oldPath: r.path, newPath: f, name: path.basename(f), reason });
+  for (const [f, rs] of strongOf) {
+    if (rs.length === 1 && sc.get(rs[0].md) === 1) res.strong.push(mk('strong', f, rs[0], '内容指纹一致'));
+    else res.ambiguous.push({ kind: 'ambiguous', newPath: f, name: path.basename(f), candidates: rs.map((r) => ({ md: r.md, oldPath: r.path })), reason: '多份内容完全相同的照片/笔记，无法判断对应哪一个，已跳过' });
+  }
+  for (const [f, rs] of weakOf) {
+    if (rs.length === 1 && wc.get(rs[0].md) === 1 && !(strongOf.has(f))) {
+      const r = rs[0];
+      res.weak.push(mk('weak', f, r, r.hash ? '文件名相符，但内容指纹不一致（照片可能被编辑或重新保存过）' : '文件名相符，但这份笔记还没有内容指纹，无法确认是同一张照片'));
+    } else res.ambiguous.push({ kind: 'ambiguous', newPath: f, name: path.basename(f), candidates: rs.map((r) => ({ md: r.md, oldPath: r.path })), reason: '只有文件名相同的线索，且对应不唯一，已跳过' });
+  }
+  return res;
+}
+
+// pairs: [{ md, newPath, weak }]。由用户点击「确认执行」后才调用。只改 md 的 path/file/指纹，不动照片。
+async function applyRelinks(pairs) {
+  const done = [], failed = [];
+  assertWritable();
+  if (!unifiedUsable()) return { done, failed: pairs.map((p) => ({ md: p.md, error: '统一笔记文件夹不可用' })) };
+  refreshIndex();
+  for (const p of pairs || []) {
+    try {
+      const rec = recs.get(p.md);
+      if (!rec) throw new Error('笔记文件已不存在或已被移动，请重新检查');
+      if (!p.newPath || !fs.existsSync(p.newPath) || !fs.statSync(p.newPath).isFile()) throw new Error('新位置的照片不存在');
+      if (rec.path && fs.existsSync(rec.path)) throw new Error('原路径的照片仍然存在，已跳过');
+      const cur = byPath.get(pathKey(p.newPath));
+      if (cur && cur !== p.md && fs.existsSync(cur)) throw new Error('这张照片已经有一份笔记了，已跳过');
+      const f = fpr.fastHashSync(p.newPath);
+      if (!p.weak && rec.hash && rec.hash !== f.hash) throw new Error('照片内容与笔记指纹不一致，已取消');
+      const text = fs.readFileSync(p.md, 'utf8');
+      const next = fpr.patchFrontmatter(text, { file: fpr.q(path.basename(p.newPath)), path: fpr.q(p.newPath), size: String(f.size), hash: fpr.q(f.hash) });
+      const tmp = p.md + '.tmp-' + process.pid;
+      fs.writeFileSync(tmp, next, 'utf8'); fs.renameSync(tmp, p.md);
+      reindexOne(p.md);
+      done.push({ md: p.md, oldPath: rec.path, newPath: p.newPath });
+    } catch (e) { failed.push({ md: p.md, error: String((e && e.message) || e) }); }
+  }
+  return { done, failed };
+}
+
+// 给「照片仍在记录路径」、但 md 里还没有指纹的老笔记补写指纹（只读照片，只改 md 的两行）。
+// shouldStop 返回 true 时尽快结束；每处理一批让出事件循环。
+async function backfillFingerprints(opts = {}) {
+  let n = 0, scanned = 0;
+  if (!unifiedUsable()) return { updated: 0 };
+  ensureIndex();
+  const todo = [...recs.values()].filter((r) => r.path && (!r.hash || r.size == null));
+  for (const rec of todo) {
+    if (opts.shouldStop && opts.shouldStop()) break;
+    if (++scanned % 20 === 0) await new Promise((r) => setImmediate(r));
+    try {
+      if (!fs.existsSync(rec.path)) continue;
+      const f = fpr.fastHashSync(rec.path);
+      const text = fs.readFileSync(rec.md, 'utf8');
+      const next = fpr.patchFrontmatter(text, { size: String(f.size), hash: fpr.q(f.hash) });
+      if (next === text) continue;
+      fs.writeFileSync(rec.md, next, 'utf8'); reindexOne(rec.md); n++;
+    } catch { /* 读不到就留给下次 */ }
+  }
+  return { updated: n };
+}
+
+// ───────────── 「图片笔记」文件夹被移动后的定位 ─────────────
+function countMd(dir) { try { return walkMd(dir, 0, []).length; } catch { return 0; } }
+function looksLikeNotesDir(dir) {
+  try { if (!fs.statSync(dir).isDirectory()) return 0; } catch { return 0; }
+  const list = walkMd(dir, 0, []).slice(0, 50); let hit = 0;
+  for (const fp of list) { try { if (parse(fs.readFileSync(fp, 'utf8')).meta.path) hit++; } catch { /* skip */ } }
+  return hit;
+}
+// 只做“建议”：在当前照片文件夹及其各级上层找名为「图片笔记」的文件夹，Windows 再试其他盘符下的原路径。不会自动采用。
+function suggestNotesDirs(oldDir, nearDir, name = '图片笔记') {
+  const seen = new Set(), out = [];
+  const add = (d) => {
+    if (!d) return; const k = pathKey(d); if (seen.has(k)) return; seen.add(k);
+    if (oldDir && pathKey(d) === pathKey(oldDir)) return;
+    const n = looksLikeNotesDir(d); if (n > 0) out.push({ dir: d, mdCount: countMd(d) });
+  };
+  let cur = nearDir;
+  for (let i = 0; cur && i < 12; i++) { add(path.join(cur, name)); const up = path.dirname(cur); if (up === cur) break; cur = up; }
+  if (process.platform === 'win32' && oldDir && /^[A-Za-z]:/.test(oldDir)) {
+    for (let c = 65; c <= 90; c++) { const L = String.fromCharCode(c); if (L.toLowerCase() === oldDir[0].toLowerCase()) continue; add(L + oldDir.slice(1)); }
+  }
+  if (oldDir) { const base = path.basename(oldDir); if (base && base !== name) add(path.join(path.dirname(nearDir || oldDir), base)); }
+  return out;
+}
+
 module.exports = {
   takeMd, SIDE, parse, configure, getConfig, pathKey, shortHash, sidecarPath,
   findMd, allocMd, mdPath, read, save, shouldKeep, render,
   listScope, collectTags, countTag, removeTag, planMove, moveTo, displayOf,
   renamePhoto, effectiveLocation, num,
+  setMdCache, takeMdCacheIfDirty, notesDirMissing, refreshIndex, findRelinks, applyRelinks, backfillFingerprints,
+  fingerprintOf: (f) => fpr.fastHashSync(f), suggestNotesDirs, looksLikeNotesDir, countMd, NotesDirMissing,
 };

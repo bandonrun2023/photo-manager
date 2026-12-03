@@ -7,6 +7,7 @@ const agentMod = require('./agent'), aiconfig = require('./aiconfig');
 protocol.registerSchemesAsPrivileged([{ scheme: 'pm', privileges: { standard: true, secure: true, supportFetchAPI: true, stream: true } }]);
 if (process.env.PM_USER_DATA) app.setPath('userData', process.env.PM_USER_DATA);
 
+let mdCacheFile, hashCacheFile, hashCache = {}, hashDirty = false, backfilling = false;
 let win, cfgFile, cacheFile, cfg = { lastDir: '', knownTags: [], notesMode: 'sidecar', notesDir: '' }, cache = {};
 const loadJson = (f, d) => { try { return JSON.parse(fs.readFileSync(f, 'utf8')); } catch { return d; } };
 const saveCfg = () => fs.writeFileSync(cfgFile, JSON.stringify(cfg));
@@ -96,6 +97,9 @@ function attachDiag(win) {
           hasAgentUi: !!(document.getElementById('agentPanel') && document.getElementById('agentBtn') && document.getElementById('agentBtn').onclick && document.getElementById('agentInput') && document.getElementById('agentSend')),
           hasAgentApi: !!(window.api && window.api.agentSend && window.api.agentConfirm && window.api.aiGet && window.api.aiSet),
           hasAiSettings: !!(document.getElementById('aiBaseUrl') && document.getElementById('aiModel') && document.getElementById('aiKey') && document.getElementById('aiTemp')),
+          hasRelinkUi: !!(document.getElementById('relinkDlg') && document.getElementById('relinkOk') && document.getElementById('notesMissingDlg') && document.getElementById('nmPick') && document.getElementById('relinkCheckBtn')),
+          hasRelinkApi: !!(window.api && window.api.relinkScan && window.api.relinkApply && window.api.notesRelocate),
+          notesMissing: !!window.__pmNotesMissing,
           agentReady: !!window.__pmAgentReady,
           aiHasKey: !!window.__pmAiHasKey
         })`);
@@ -127,6 +131,10 @@ app.whenReady().then(() => {
   cfg = { lastDir: '', knownTags: [], notesMode: 'sidecar', notesDir: '', ...loadJson(cfgFile, {}) };
   if (cfg.notesMode !== 'unified') cfg.notesMode = 'sidecar';
   cache = loadJson(cacheFile, {});
+  mdCacheFile = path.join(app.getPath('userData'), 'md-index-cache.json');
+  hashCacheFile = path.join(app.getPath('userData'), 'hash-cache.json');
+  hashCache = loadJson(hashCacheFile, {});
+  notes.setMdCache(loadJson(mdCacheFile, {}));
   applyNotesCfg();
   const thumbDir = path.join(app.getPath('userData'), 'thumbs'); fs.mkdirSync(thumbDir, { recursive: true });
 
@@ -159,21 +167,73 @@ app.whenReady().then(() => {
     return [...s];
   };
 
-  ipcMain.handle('init', () => ({
-    lastDir: cfg.lastDir && fs.existsSync(cfg.lastDir) ? cfg.lastDir : '',
-    notesMode: cfg.notesMode || 'sidecar',
-    notesDir: cfg.notesDir || '',
-  }));
+  const flushIndexCaches = () => {
+    const c = notes.takeMdCacheIfDirty();
+    if (c) { try { fs.writeFileSync(mdCacheFile, JSON.stringify(c)); } catch { /* 缓存写失败不影响使用 */ } }
+    if (hashDirty) { hashDirty = false; try { fs.writeFileSync(hashCacheFile, JSON.stringify(hashCache)); } catch { /* ignore */ } }
+  };
+  // 照片指纹缓存：按 路径+mtime+大小 失效，只在需要比对时才计算
+  const hashOf = (f) => {
+    const st = fs.statSync(f); const c = hashCache[f];
+    if (c && c.m === st.mtimeMs && c.s === st.size && c.h) return { size: st.size, hash: c.h };
+    const r = notes.fingerprintOf(f); hashCache[f] = { m: st.mtimeMs, s: st.size, h: r.hash }; hashDirty = true;
+    return r;
+  };
+  // 统一笔记文件夹是否丢了；丢了就给出“建议位置”（仅建议，需用户确认）
+  const notesState = (nearDir) => {
+    if (!notes.notesDirMissing()) return { notesMissing: false, notesSuggest: [] };
+    let near = nearDir || cfg.lastDir || '';
+    return { notesMissing: true, notesSuggest: notes.suggestNotesDirs(cfg.notesDir, near) };
+  };
+  const startBackfill = () => {
+    if (backfilling || !notes.getConfig().unifiedDir || notes.getConfig().mode !== 'unified') return;
+    backfilling = true;
+    notes.backfillFingerprints({ shouldStop: () => !win || win.isDestroyed() }).catch(() => {}).finally(() => { backfilling = false; flushIndexCaches(); });
+  };
+
+  ipcMain.handle('init', () => {
+    const lastDir = cfg.lastDir && fs.existsSync(cfg.lastDir) ? cfg.lastDir : '';
+    return { lastDir, notesMode: cfg.notesMode || 'sidecar', notesDir: cfg.notesDir || '', ...notesState(cfg.lastDir) };
+  });
+  ipcMain.handle('notes-relocate', async (_e, dir, force) => {
+    let d = String(dir || '').trim();
+    try { if (!d || !fs.statSync(d).isDirectory()) return { ok: false, error: '所选文件夹不存在' }; } catch { return { ok: false, error: '所选文件夹不存在' }; }
+    // 选到了上一级：若其中有名为「图片笔记」的子文件夹，且自己没有 md，就用那个子文件夹
+    const child = path.join(d, '图片笔记');
+    if (path.basename(d) !== '图片笔记' && notes.countMd(d) === 0 && fs.existsSync(child)) d = child;
+    if (!force && notes.countMd(d) === 0) return { ok: false, empty: true, dir: d };
+    cfg.notesMode = 'unified'; cfg.notesDir = d; saveCfg(); applyNotesCfg(); notes.refreshIndex(); flushIndexCaches();
+    startBackfill();
+    return { ok: true, dir: d, mdCount: notes.countMd(d) };
+  });
+  ipcMain.handle('relink-scan', async (_e, dir) => {
+    try {
+      if (!dir || notes.getConfig().mode !== 'unified' || notes.notesDirMissing()) return { ok: true, strong: [], weak: [], ambiguous: [] };
+      const { files } = sc.listDir(dir);
+      const r = await notes.findRelinks(files.map((n) => path.join(dir, n)), { hashOf, takenOf: (f) => (cache[f] && cache[f].taken) || '' });
+      flushIndexCaches();
+      return { ok: true, ...r };
+    } catch (e) { return { ok: false, error: String((e && e.message) || e), strong: [], weak: [], ambiguous: [] }; }
+  });
+  ipcMain.handle('relink-apply', async (_e, pairs) => {
+    try {
+      const clean = (Array.isArray(pairs) ? pairs : []).map((p) => ({ md: String(p.md || ''), newPath: String(p.newPath || ''), weak: !!p.weak }));
+      const r = await notes.applyRelinks(clean); flushIndexCaches();
+      return { ok: true, ...r };
+    } catch (e) { return { ok: false, error: String((e && e.message) || e), done: [], failed: [] }; }
+  });
   ipcMain.handle('settings', () => ({ notesMode: cfg.notesMode || 'sidecar', notesDir: cfg.notesDir || '' }));
   ipcMain.handle('pick-dir', async () => { const r = await dialog.showOpenDialog(win, { properties: ['openDirectory'] }); return r.canceled ? '' : r.filePaths[0]; });
   ipcMain.handle('list', (_e, dir) => {
     cfg.lastDir = dir; saveCfg();
+    const nst = notesState(dir);
+    if (!nst.notesMissing && notes.getConfig().mode === 'unified') { notes.refreshIndex(); flushIndexCaches(); startBackfill(); }
     const { files, dirs } = sc.listDir(dir);
     const items = files.map((n) => {
       const f = path.join(dir, n); const m = notes.read(f); const c = cache[f];
       return { name: n, tags: m.tags, hasNote: !!m.note.trim(), hasGps: !!notes.effectiveLocation(m.meta, c || {}) };
     });
-    return { items, dirs: dirs.length, parent: path.dirname(dir) !== dir ? path.dirname(dir) : '', tags: allTags(dir, items), notesMode: cfg.notesMode, notesDir: cfg.notesDir };
+    return { items, dirs: dirs.length, parent: path.dirname(dir) !== dir ? path.dirname(dir) : '', tags: allTags(dir, items), notesMode: cfg.notesMode, notesDir: cfg.notesDir, ...nst };
   });
   ipcMain.handle('info', async (_e, file) => {
     const c = cache[file];
@@ -184,7 +244,10 @@ app.whenReady().then(() => {
     const old = notes.read(file); const i = photoInfo(file);
     for (const t of tags) if (!(cfg.knownTags || []).includes(t)) { cfg.knownTags = cfg.knownTags || []; cfg.knownTags.push(t); }
     saveCfg();
-    const r = await notes.save(file, { tags, note, meta: { ...old.meta, taken: i.taken, latitude: i.lat, longitude: i.lng, address: i.address || old.meta.address, camera: i.camera } }, trashFn);
+    let r;
+    try { r = await notes.save(file, { tags, note, meta: { ...old.meta, taken: i.taken, latitude: i.lat, longitude: i.lng, address: i.address || old.meta.address, camera: i.camera } }, trashFn); }
+    catch (e) { if (e && e.code === 'NOTES_DIR_MISSING') return { ok: false, notesMissing: true, error: e.message, ...notesState(path.dirname(file)) }; throw e; }
+    flushIndexCaches();
     return { ok: true, trashed: r.trashed, display: r.display, path: r.path };
   });
   ipcMain.handle('scan', async (_e, root) => {
