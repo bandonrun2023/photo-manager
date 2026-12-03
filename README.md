@@ -18,6 +18,8 @@ Electron 桌面应用（原生 JS，无前端框架），用于浏览大量照�
 - 标签：当前照片的标签排在前面并填蓝，其余为描边。点蓝色标签上的 × 或右键「从这张图片移除」只取消这张照片的该标签（若这张照片不再有标签和笔记，对应 md 会移到回收站）。右键「从所有图片删除」会在确认后从当前保存位置的全部笔记中移除该标签。标签说明改到「标签」标题右侧的 ？ 按钮里，点击弹出，点外部或 Esc 关闭。
 - 地点：读取时手工位置（md 中 `location_source: manual`）优先于照片 EXIF；只写在笔记文件里，不改原始照片。单张照片的「图片信息」里可清除手工位置，清除后若照片自带 GPS 会恢复为原有定位。
 
+- AI 助手（1.1.0）：顶部「✨ AI 助手」打开右侧聊天面板，接任意 OpenAI 兼容接口（默认 DeepSeek）。流式输出，可「停止」、「清空对话」；每次发送都会带上当前目录和选中的照片作为上下文。助手可以：按日期、标签、有无笔记/位置、文件名、相机搜索照片；读取照片信息和 md；添加/移除标签；写/追加笔记；设置手动地点（WGS84，`location_source: manual`）；设置左侧列表筛选；**批量重命名**（模板如 `{date}_{time}_{seq}`，或逐个指定；重名自动加 `_2`、`_3`；重命名后 md 文件名和统一文件夹里的 `path` 字段同步更新）。
+
 ## 数据格式
 默认情况下，每张照片对应一个 md，位于**照片所在目录**下的 `.图片笔记/` 文件夹：`<照片目录>/.图片笔记/<原文件名>.md`
 
@@ -53,7 +55,7 @@ Windows 安装包里的可执行文件是 ASCII 名 `PhotoManager.exe`（避免 
 在 Windows 上：
 ```powershell
 npm install
-npm run dist:win     # 输出 release\图片管理器-Setup-1.0.6-x64.exe
+npm run dist:win     # 输出 release\图片管理器-Setup-1.1.0-x64.exe
 ```
 （也可在 Linux/macOS 上交叉构建，需要网络下载 Electron 与 NSIS。）
 
@@ -61,7 +63,7 @@ npm run dist:win     # 输出 release\图片管理器-Setup-1.0.6-x64.exe
 在 Apple 芯片 Mac 上：
 ```bash
 npm install
-npm run dist:mac     # 输出 release/图片管理器-1.0.6-arm64.dmg
+npm run dist:mac     # 输出 release/图片管理器-1.1.0-arm64.dmg
 ```
 代码全部跨平台（路径处理、回收站、图标均走 Electron API），无需改动。未签名的 dmg 首次打开需「右键 → 打开」；若要公证，需在 `build.mac` 加入 Apple 开发者证书配置。
 
@@ -70,6 +72,31 @@ npm run dist:mac     # 输出 release/图片管理器-1.0.6-arm64.dmg
 - 不支持视频；MVIMG（动态照片）按 JPEG 读取其 EXIF。
 - 地图底图使用高德公开栅格瓦片（无 Key），需联网；仅限个人使用。
 - 反向地理编码（坐标→地址）未内置，`address` 可手工填写。
+
+## AI 助手（1.1.0）
+
+### 首次使用
+1. 打开「设置 → AI 助手配置」，填写 **Base URL**（默认 `https://api.deepseek.com`）、**模型名**（默认 `deepseek-chat`，可改成服务商提供的任何模型名）、**API Key**，温度可留空；点「保存 AI 配置」，可点「测试连接」。
+2. 点顶部「✨ AI 助手」，在输入框里直接说需求，例如“把 2026 年 5 月拍的照片加上标签旅行”“按拍摄时间把这些照片重命名为 日期_时间_序号”。
+3. 助手提出写操作后，聊天面板底部会出现**待确认清单**（旧 → 新）。点「确认执行」才会写入，点「取消全部」则什么都不改。
+
+### 安全
+- API Key 用 Electron `safeStorage`（Windows DPAPI / macOS Keychain）加密后保存在本机 userData 的 `ai.json`；不会写入 md、不会打日志、不会出现在诊断输出里，也不会返回给界面。系统不支持加密时拒绝保存。
+- 所有写操作（标签、笔记、地点、重命名）只进入待确认清单，由你确认后才执行；只读工具（搜索、读取、设置筛选）直接执行。确认时若笔记在预览后被你手动改过，会跳过该张并提示。
+- 绝不修改原图像素或 EXIF；重命名只改文件名，扩展名不变，目标名冲突自动加后缀（互换名字也可安全处理）。空标签+空笔记仍会把对应 md 移到回收站（`shell.trashItem`）。
+- 一次对话最多 8 轮工具调用，达到上限会提示并停止。网络错误、401（Key 无效）、402（余额不足）、429、404（模型/地址错误）等会原样显示在聊天里。
+- 只调用你配置的接口；对话内容（含你选中的照片的标签/笔记等工具结果）会发送给该服务商，请自行评估隐私。
+
+### 工具一览
+只读：`search_photos`、`get_photo`、`list_tags`、`set_list_filter`；写（需确认）：`add_tags`、`remove_tags`、`set_note`、`set_location`、`rename_photos`。
+
+### 测试
+- `npm test`：含 AI 工具层、待确认清单、批量重命名（冲突/互换/md 同步）、SSE 分块解析、错误映射、Key 加密存储，全部使用 mock 模型，不访问网络。
+- `npx electron --no-sandbox test/e2e-agent.js <照片目录> <截图目录>`：启动真实窗口，连本地 mock 的 OpenAI 兼容服务，走完“提议标签 → 确认 → 批量重命名 → 401/402 → 停止 → 清空”。
+- `PM_DIAG` 输出新增 `hasAgentUi`、`hasAgentApi`、`hasAiSettings`、`agentReady`、`aiHasKey`（只有布尔值，不含 Key）。
+
+## 版本 1.1.0
+新增 AI 助手（见上）。
 
 ## 版本 1.0.5
 修复 1.0.4 启动后界面停在空状态、上次目录不恢复、「选择目录」无响应的问题。根因是预加载脚本在 Electron 默认 sandbox 下 `require('./gcj')` 失败，`window.api` 未注入，渲染脚本在绑定按钮之前抛错退出。现改为在页面中用 `<script src="gcj.js">` 加载坐标转换；预加载只 `require('electron')`。各段初始化加了防护，单个步骤失败不会让所有按钮失效。启动完成后设置 `window.__pmReady`。

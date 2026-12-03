@@ -1,7 +1,8 @@
-const { app, BrowserWindow, ipcMain, dialog, shell, protocol, net, nativeImage } = require('electron');
+const { app, BrowserWindow, ipcMain, dialog, shell, protocol, net, nativeImage, safeStorage } = require('electron');
 const path = require('path'), fs = require('fs'), crypto = require('crypto'), { pathToFileURL } = require('url');
 const { execFile } = require('child_process');
 const notes = require('./notes'), sc = require('./scanner'), { wgs84ToGcj02 } = require('./gcj');
+const agentMod = require('./agent'), aiconfig = require('./aiconfig');
 
 protocol.registerSchemesAsPrivileged([{ scheme: 'pm', privileges: { standard: true, secure: true, supportFetchAPI: true, stream: true } }]);
 if (process.env.PM_USER_DATA) app.setPath('userData', process.env.PM_USER_DATA);
@@ -91,7 +92,12 @@ function attachDiag(win) {
           emptyHidden: !!(document.getElementById('empty') && document.getElementById('empty').hidden),
           lastDir: window.__pmLastDir || '',
           hasBatchUi: !!(document.getElementById('batchBtn') || document.getElementById('batchDlg') || document.getElementById('fmBatch')),
-          hasBatchApi: !!(window.api && window.api.batchEdit)
+          hasBatchApi: !!(window.api && window.api.batchEdit),
+          hasAgentUi: !!(document.getElementById('agentPanel') && document.getElementById('agentBtn') && document.getElementById('agentBtn').onclick && document.getElementById('agentInput') && document.getElementById('agentSend')),
+          hasAgentApi: !!(window.api && window.api.agentSend && window.api.agentConfirm && window.api.aiGet && window.api.aiSet),
+          hasAiSettings: !!(document.getElementById('aiBaseUrl') && document.getElementById('aiModel') && document.getElementById('aiKey') && document.getElementById('aiTemp')),
+          agentReady: !!window.__pmAgentReady,
+          aiHasKey: !!window.__pmAiHasKey
         })`);
         if (report && report.ready) break;
         await new Promise((r) => setTimeout(r, 250));
@@ -294,6 +300,67 @@ app.whenReady().then(() => {
     await notes.save(file, { tags: old.tags, note: old.note, meta }, trashFn);
     return { ok: true, info: photoInfo(file) };
   });
+
+  // ------------------------------------------------------------ AI 助手（OpenAI 兼容接口）
+  // API Key 只在主进程里解密使用：不写 md、不写日志、不进 diag、不返回给界面。
+  const ai = aiconfig.create({ file: path.join(app.getPath('userData'), 'ai.json'), safeStorage });
+  const chat = { history: [], ctl: null, busy: false, ctx: { dir: '', sel: '' } };
+  const sendAgent = (evt) => { try { if (win && !win.isDestroyed()) win.webContents.send('agent-event', evt); } catch { /* ignore */ } };
+  const agent = agentMod.createAgent({
+    notes, sc, getCache: () => cache, photoInfo, trashFn, saveCache: () => saveCache(),
+    addKnownTags: (tags) => { cfg.knownTags = cfg.knownTags || []; for (const t of tags) if (!cfg.knownTags.includes(t)) cfg.knownTags.push(t); saveCfg(); },
+    getContext: () => chat.ctx,
+    emitUi: (action) => sendAgent({ type: 'ui', action }),
+  });
+  ipcMain.handle('ai-get', () => ai.publicView());
+  ipcMain.handle('ai-set', (_e, p) => { try { return { ok: true, view: ai.save(p || {}) }; } catch (e) { return { ok: false, error: String(e.message || e) }; } });
+  ipcMain.handle('ai-clear-key', () => ({ ok: true, view: ai.clearKey() }));
+  ipcMain.handle('ai-test', async () => {
+    const rt = ai.getRuntime();
+    if (!rt.apiKey) return { ok: false, message: '还没有保存 API Key。' };
+    const ctl = new AbortController(); const timer = setTimeout(() => ctl.abort(), 15000);
+    try {
+      const res = await net.fetch(rt.baseUrl.replace(/\/+$/, '') + '/models', { headers: { Authorization: 'Bearer ' + rt.apiKey }, signal: ctl.signal });
+      if (res.ok) return { ok: true, message: '连接成功（Key 有效）。模型名请按服务商文档填写。' };
+      let body = ''; try { body = await res.text(); } catch { /* ignore */ }
+      if (res.status === 404) return { ok: true, message: '服务可连接，但该服务没有 /models 接口（不影响聊天），Key 是否有效需要发一条消息验证。' };
+      return { ok: false, message: agentMod.httpErrorMessage(res.status, body, rt.apiKey) };
+    } catch (e) {
+      return { ok: false, message: ctl.signal.aborted ? '连接超时（15 秒）。请检查网络、代理或 Base URL。' : '网络错误：无法连接到 ' + rt.baseUrl + '。' };
+    } finally { clearTimeout(timer); }
+  });
+  ipcMain.handle('agent-send', async (_e, p) => {
+    if (chat.busy) return { ok: false, error: '上一条消息还在处理中' };
+    const text = String((p && p.text) || '').trim(); if (!text) return { ok: false, error: '消息为空' };
+    chat.ctx = { dir: (p && p.dir) || '', sel: (p && p.sel) || '' };
+    chat.busy = true; chat.ctl = new AbortController();
+    const before = chat.history.length;
+    (async () => {
+      try {
+        const rt = ai.getRuntime();
+        await agent.runTurn({ history: chat.history, userText: text, cfg: rt, signal: chat.ctl.signal, emit: sendAgent, fetchImpl: (u, i) => net.fetch(u, i) });
+      } catch (e) {
+        chat.history.length = before; // 丢弃这一轮不完整的记录，下次可重新发送
+        if (e && (e.name === 'AbortError' || chat.ctl.signal.aborted)) sendAgent({ type: 'stopped' });
+        else sendAgent({ type: 'error', message: String((e && e.message) || e) });
+      } finally {
+        chat.busy = false; chat.ctl = null;
+        sendAgent({ type: 'plan', plan: agent.getPlan() });
+        sendAgent({ type: 'done' });
+      }
+    })();
+    return { ok: true };
+  });
+  ipcMain.handle('agent-stop', () => { if (chat.ctl) chat.ctl.abort(); return true; });
+  ipcMain.handle('agent-clear', () => { if (chat.ctl) chat.ctl.abort(); chat.history = []; agent.clearPlan(); return true; });
+  ipcMain.handle('agent-cancel-plan', () => { agent.clearPlan(); return true; });
+  ipcMain.handle('agent-confirm', async (_e, id) => {
+    if (chat.busy) return { ok: false, errors: ['助手还在处理中，请稍后再确认'], renamed: [] };
+    const r = await agent.applyPlan(id);
+    if (r.error) return { ok: false, errors: [r.error], renamed: [] };
+    return r;
+  });
+
   ipcMain.handle('leaflet-base',
 
  () => pathToFileURL(path.join(__dirname, '..', 'node_modules')).toString());

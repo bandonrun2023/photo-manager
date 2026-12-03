@@ -193,5 +193,9 @@ async function trash(p) {
   assert.ok(fs.readFileSync(path.join(__dirname, '../src/renderer.js'), 'utf8').includes('__pmReady'), 'renderer must set window.__pmReady');
   assert.ok(fs.readFileSync(path.join(__dirname, '../src/main.js'), 'utf8').includes('PM_DIAG_RESULT'), 'main must support PM_DIAG');
 
+  await require('./agent-check')({ srcPhotos: dir, trashRoot: path.dirname(trashDir) });
+
+  assert.ok(html.includes('id="agentPanel"') && html.includes('id="agentBtn"') && html.includes('id="aiBaseUrl"') && html.includes('id="aiKey"') && html.includes('src="agent-ui.js"') && html.includes('type="password"'), 'agent UI + AI settings present');
+  assert.ok(fs.readFileSync(path.join(__dirname, '../src/main.js'), 'utf8').includes('hasAgentUi'), 'diag checks agent UI');
   console.log('OK');
 })().catch((e) => { console.error(e); process.exit(1); });

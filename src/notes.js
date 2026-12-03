@@ -302,8 +302,19 @@ function renamePhoto(oldPhoto, newPhoto) {
   return { ok: true, path: newPhoto, md: dest };
 }
 
+// 批量重命名用：取出并移除某张照片的 md（返回其内容），改名完成后再用 save 写到新名字下，避免互换时互相覆盖。
+function takeMd(photo) {
+  const md = findMd(photo); if (!md) return null;
+  let data; try { data = parse(fs.readFileSync(md, 'utf8')); } catch { return null; }
+  forget(photo, md);
+  fs.unlinkSync(md);
+  const dir = path.dirname(md);
+  if (path.basename(dir) === SIDE) { try { if (fs.readdirSync(dir).length === 0) fs.rmdirSync(dir); } catch { /* ignore */ } }
+  return data;
+}
+
 module.exports = {
-  SIDE, parse, configure, getConfig, pathKey, shortHash, sidecarPath,
+  takeMd, SIDE, parse, configure, getConfig, pathKey, shortHash, sidecarPath,
   findMd, allocMd, mdPath, read, save, shouldKeep, render,
   listScope, collectTags, countTag, removeTag, planMove, moveTo, displayOf,
   renamePhoto, effectiveLocation, num,

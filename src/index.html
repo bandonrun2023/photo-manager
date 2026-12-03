@@ -8,6 +8,7 @@
   <div class="brand">图片管理器</div>
   <div class="seg"><button id="vList" class="on">列表视图</button><button id="vMap">地图视图</button></div>
   <div class="right">
+    <button id="agentBtn" title="AI 助手">✨ AI 助手</button>
     <button id="settingsBtn" title="设置">⚙ 设置</button>
     <button id="pickDirBtn">选择目录</button>
     <button id="openBtn" class="primary">打开图片</button>
@@ -66,6 +67,16 @@
     </div>
     <div id="noSel" class="muted">未选择照片</div>
   </aside>
+  <aside id="agentPanel" hidden>
+    <div class="ahead"><h3>AI 助手</h3><div class="aact"><button id="agentClear" type="button" title="清空对话并放弃未确认的改动">清空对话</button><button id="agentClose" type="button" title="关闭面板">×</button></div></div>
+    <div id="agentLog"></div>
+    <div id="agentPlan" hidden></div>
+    <div id="agentCtx" class="muted"></div>
+    <div class="ainput">
+      <textarea id="agentInput" placeholder="告诉助手要做什么，例如：把 2026 年 5 月拍的照片加上标签「旅行」。Enter 发送，Shift+Enter 换行"></textarea>
+      <div class="arow"><span class="muted">写操作会先列出清单，由你确认后才执行</span><span><button id="agentStop" type="button" hidden>停止</button><button id="agentSend" type="button" class="primary">发送</button></span></div>
+    </div>
+  </aside>
 </main>
 <div id="modal" hidden><div class="box">
   <div class="mhead"><b id="mTitle"></b><button id="mClose">×</button></div>
@@ -82,6 +93,15 @@
     <button id="pickNotesDir">选择文件夹…</button>
   </div>
   <p class="muted">统一文件夹中，文件名为「照片文件名.md」，并在文首用 <code>path</code> 字段记录照片的完整路径。若不同目录有同名照片，会自动加上短哈希后缀以免互相覆盖。</p>
+  <h4>AI 助手配置</h4>
+  <div class="ai-grid">
+    <label>Base URL（OpenAI 兼容）<input id="aiBaseUrl" placeholder="https://api.deepseek.com" autocomplete="off"></label>
+    <label>模型名（可自行修改）<input id="aiModel" placeholder="deepseek-chat" autocomplete="off"></label>
+    <label>API Key<input id="aiKey" type="password" placeholder="尚未保存" autocomplete="off"></label>
+    <label>温度（可选，0–2）<input id="aiTemp" placeholder="留空使用服务默认" autocomplete="off"></label>
+  </div>
+  <div class="ai-actions"><button id="aiSave" type="button">保存 AI 配置</button><button id="aiTest" type="button">测试连接</button><button id="aiClearKey" type="button">清除 Key</button><span id="aiStatus" class="muted"></span></div>
+  <p class="muted">Key 使用系统加密（Electron safeStorage）保存在本机，不会写入笔记 md，也不会出现在日志里。留空 Key 表示保持已保存的 Key 不变。</p>
   <h4>其他</h4>
   <button id="exportBtn">导出当前文件夹的笔记…</button>
   <div class="set-actions"><button id="setCancel">取消</button><button id="setSave" class="primary">保存</button></div>
@@ -99,4 +119,5 @@
 <script src="../node_modules/leaflet.markercluster/dist/leaflet.markercluster.js"></script>
 <script src="gcj.js"></script>
 <script src="renderer.js"></script>
+<script src="agent-ui.js"></script>
 </body></html>
