@@ -108,3 +108,17 @@ app.whenReady().then(() => {
   createWindow();
 });
 app.on('window-all-closed', () => { try { saveCache(); } catch {} app.quit(); });
+
+// 自动化冒烟测试（仅设置 PM_SHOT 时启用）：PM_SHOT=输出目录
+if (process.env.PM_SHOT) app.whenReady().then(() => setTimeout(async () => {
+  const w = BrowserWindow.getAllWindows()[0]; const ev = (s) => w.webContents.executeJavaScript(s);
+  const shot = async (n) => fs.writeFileSync(path.join(process.env.PM_SHOT, n), (await w.webContents.capturePage()).toPNG());
+  await new Promise((r) => setTimeout(r, 3000)); await shot('list.png');
+  await ev(`document.querySelector('#tagChips .chip')||(document.getElementById('newTag').value='测试标签',document.getElementById('addTag').click())`);
+  await ev(`document.getElementById('note').value='烟测笔记';document.getElementById('note').dispatchEvent(new Event('input'))`);
+  await new Promise((r) => setTimeout(r, 1500));
+  await ev(`document.getElementById('vMap').click()`); await new Promise((r) => setTimeout(r, 4000));
+  await ev(`document.querySelector('.pm-cluster').click()`); await new Promise((r) => setTimeout(r, 1500)); await shot('map.png');
+  console.log('SHOT_DONE ' + await ev(`document.getElementById('mTitle').textContent+' | '+document.getElementById('mapStatus').textContent`));
+  app.quit();
+}, 500));

@@ -20,7 +20,7 @@ async function openDir(dir, keepSel) {
 }
 async function scanDir(dir) {
   $('mapStatus').textContent = '正在扫描…';
-  const r = await api.scan(dir);
+  S.scanning = true; const r = await api.scan(dir); S.scanning = false;
   if (dir !== S.dir) return;
   S.points = r.points; S.scanned = dir;
   $('mapStatus').textContent = `扫描完成，找到 ${r.points.length} 张带位置的照片`;
@@ -28,7 +28,7 @@ async function scanDir(dir) {
   const gps = new Set(r.points.map((p) => p.path)); S.items.forEach((i) => { i.hasGps = gps.has(join(S.dir, i.name)); });
   renderList(); if (S.view === 'map') drawMap();
 }
-api.onProgress((d, t) => { $('mapStatus').textContent = `正在扫描… ${d} / ${t}`; });
+api.onProgress((d, t) => { if (!S.scanning) return; $('mapStatus').textContent = `正在扫描… ${d} / ${t}`; });
 
 function renderList() {
   const fl = filtered(); const ul = $('fileList'); ul.innerHTML = '';
