@@ -1,0 +1,58 @@
+<!doctype html>
+<html lang="zh-CN"><head><meta charset="utf-8"><title>图片管理器</title>
+<link rel="stylesheet" href="../node_modules/leaflet/dist/leaflet.css">
+<link rel="stylesheet" href="../node_modules/leaflet.markercluster/dist/MarkerCluster.css">
+<link rel="stylesheet" href="style.css"></head>
+<body>
+<header>
+  <div class="brand">图片管理器</div>
+  <div class="seg"><button id="vList" class="on">列表视图</button><button id="vMap">地图视图</button></div>
+  <div class="right"><button id="mainBtn" class="primary">导出笔记</button><span id="curPath" class="path"></span></div>
+</header>
+<main>
+  <aside id="left">
+    <div class="lhead">
+      <button id="up">← 上一级</button><div id="dirPath" class="path small"></div>
+      <button id="filterBtn">筛选</button>
+      <div id="filterPanel" hidden>
+        <div class="fl-title">标签</div><div id="fTags" class="chips"></div>
+        <label><input type="checkbox" id="fNote"> 只看有笔记的</label>
+        <label><input type="checkbox" id="fGps"> 只看有位置的</label>
+        <button id="fClear">清除筛选</button>
+      </div>
+      <div id="count" class="muted"></div>
+    </div>
+    <ul id="fileList"></ul>
+  </aside>
+  <section id="center">
+    <div id="listView">
+      <div id="stage"><img id="big" alt=""><div id="empty" class="muted">请点击右上角「选择目录」…</div></div>
+      <div class="nav"><button id="prev">← 上一张 (Ctrl+←)</button><span id="counter"></span><button id="next">下一张 (Ctrl+→) →</button></div>
+    </div>
+    <div id="mapView" hidden><div id="map"></div><div id="mapStatus">尚未扫描</div></div>
+  </section>
+  <aside id="right">
+    <div class="rhead"><h3>图片信息</h3><button id="del" class="danger">删除照片</button></div>
+    <div id="infoBody" hidden>
+      <img id="miniPrev" alt="">
+      <div id="iName" class="fname"></div>
+      <div class="kv"><b>拍摄时间：</b><span id="iTime"></span></div>
+      <div class="kv"><b>地点：</b><span id="iLoc"></span></div>
+      <div class="kv" id="iCamRow"><b>相机：</b><span id="iCam"></span></div>
+      <h4>标签</h4><div id="tagChips" class="chips"></div>
+      <div class="addtag"><input id="newTag" placeholder="输入新标签..."><button id="addTag" class="primary">+ 添加</button></div>
+      <h4>笔记</h4><textarea id="note" placeholder="在这里写笔记..."></textarea>
+      <div id="saved" class="muted"></div>
+    </div>
+    <div id="noSel" class="muted">未选择照片</div>
+  </aside>
+</main>
+<div id="modal" hidden><div class="box">
+  <div class="mhead"><b id="mTitle"></b><button id="mClose">×</button></div>
+  <div id="grid"></div>
+  <div class="pager"><button id="pPrev">« 上一页</button><span id="pNum"></span><button id="pNext">下一页 »</button></div>
+</div></div>
+<script src="../node_modules/leaflet/dist/leaflet.js"></script>
+<script src="../node_modules/leaflet.markercluster/dist/leaflet.markercluster.js"></script>
+<script src="renderer.js"></script>
+</body></html>
