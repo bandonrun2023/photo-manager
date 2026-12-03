@@ -176,5 +176,16 @@ async function trash(p) {
   assert.strictEqual(loc5.source, 'manual'); assert.strictEqual(loc5.address, '上海');
 
 
+
+  const preloadSrc = fs.readFileSync(path.join(__dirname, '../src/preload.js'), 'utf8');
+  const preloadReqs = [...preloadSrc.matchAll(/require\(['"]([^'"]+)['"]\)/g)].map((m) => m[1]);
+  const badReqs = preloadReqs.filter((r) => r !== 'electron');
+  assert.deepStrictEqual(badReqs, [], 'sandboxed preload may only require electron, got ' + preloadReqs.join(','));
+  assert.ok(!preloadSrc.includes("require('./gcj')"), 'preload must not require ./gcj');
+  const htmlSrc = fs.readFileSync(path.join(__dirname, '../src/index.html'), 'utf8');
+  assert.ok(htmlSrc.includes('src="gcj.js"'), 'index.html must load gcj.js in the renderer');
+  assert.ok(fs.readFileSync(path.join(__dirname, '../src/renderer.js'), 'utf8').includes('__pmReady'), 'renderer must set window.__pmReady');
+  assert.ok(fs.readFileSync(path.join(__dirname, '../src/main.js'), 'utf8').includes('PM_DIAG_RESULT'), 'main must support PM_DIAG');
+
   console.log('OK');
 })().catch((e) => { console.error(e); process.exit(1); });

@@ -60,10 +60,56 @@ async function openInViewer(file) {
   return { ok: false, error: err };
 }
 
+
+function attachDiag(win) {
+  const dir = process.env.PM_DIAG;
+  const lines = [];
+  const log = (s) => {
+    const line = '[' + new Date().toISOString() + '] ' + s;
+    lines.push(line);
+    console.log(line);
+    if (!dir) return;
+    try { fs.mkdirSync(dir, { recursive: true }); fs.appendFileSync(path.join(dir, 'diag.log'), line + '\n'); } catch { /* ignore */ }
+  };
+  win.webContents.on('preload-error', (_e, pth, err) => log('PRELOAD_ERROR ' + pth + ' ' + err));
+  win.webContents.on('render-process-gone', (_e, d) => log('RENDER_GONE ' + JSON.stringify(d)));
+  win.webContents.on('console-message', (_e, level, message, line, sourceId) => {
+    if (level >= 2 || /图片管理器|PRELOAD|api=|Uncaught/i.test(String(message))) log('CONSOLE L' + level + ' ' + message + ' @' + sourceId + ':' + line);
+  });
+  win.webContents.on('did-finish-load', async () => {
+    const started = Date.now();
+    let report = { ready: false, errors: ['diag 未取到渲染状态'] };
+    try {
+      while (Date.now() - started < 20000) {
+        report = await win.webContents.executeJavaScript(`({
+          ready: !!window.__pmReady,
+          errors: window.__pmErrors || [],
+          hasApi: typeof window.api === 'object' && !!window.api.pickDir,
+          hasPickHandler: !!(document.getElementById('pickDirBtn') && document.getElementById('pickDirBtn').onclick),
+          curPath: (document.getElementById('curPath') && document.getElementById('curPath').textContent) || '',
+          listCount: document.querySelectorAll('#fileList li').length,
+          emptyHidden: !!(document.getElementById('empty') && document.getElementById('empty').hidden),
+          lastDir: window.__pmLastDir || ''
+        })`);
+        if (report && report.ready) break;
+        await new Promise((r) => setTimeout(r, 250));
+      }
+    } catch (e) { report = { ready: false, errors: [String(e)] }; }
+    report.elapsedMs = Date.now() - started;
+    report.console = lines.slice(-80);
+    log('PM_DIAG_RESULT ' + JSON.stringify(report));
+    if (dir) {
+      try { fs.mkdirSync(dir, { recursive: true }); fs.writeFileSync(path.join(dir, 'diag.json'), JSON.stringify(report, null, 2)); } catch (e) { log('write diag failed ' + e); }
+    }
+    if (process.env.PM_DIAG_QUIT) setTimeout(() => app.quit(), 400);
+  });
+}
+
 function createWindow() {
   win = new BrowserWindow({ width: 1400, height: 880, title: '图片管理器', autoHideMenuBar: true,
     webPreferences: { preload: path.join(__dirname, 'preload.js'), contextIsolation: true } });
   win.setMenu(null);
+  attachDiag(win);
   win.loadFile(path.join(__dirname, 'index.html'));
 }
 

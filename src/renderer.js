@@ -1,4 +1,15 @@
 const $ = (id) => document.getElementById(id);
+window.__pmErrors = [];
+window.__pmReady = false;
+function pmLog(err) {
+  const msg = (err && err.stack) || String(err);
+  window.__pmErrors.push(msg);
+  try { console.error('[图片管理器]', err); } catch { /* ignore */ }
+}
+window.addEventListener('error', (e) => pmLog((e && e.error) || (e && e.message) || e));
+window.addEventListener('unhandledrejection', (e) => pmLog((e && e.reason) || e));
+function wgsToGcj(lng, lat) { const fn = (window.pmGcj || {}).wgs84ToGcj02; return typeof fn === 'function' ? fn(lng, lat) : [lng, lat]; }
+function gcjToWgs(lng, lat) { const fn = (window.pmGcj || {}).gcj02ToWgs84; return typeof fn === 'function' ? fn(lng, lat) : [lng, lat]; }
 const S = { dir: '', items: [], tags: [], sel: null, selected: new Set(), anchor: null, view: 'list', filter: { tags: new Set(), note: false, gps: false }, points: [], map: null, cluster: null, scanned: '', notesMode: 'sidecar', notesDir: '' };
 const join = (d, n) => d + (d.endsWith(api.sep) ? '' : api.sep) + n;
 const full = (p) => 'pm://full/?p=' + encodeURIComponent(p);
@@ -44,7 +55,20 @@ async function scanDir(dir) {
   const gps = new Set(r.points.map((p) => p.path)); S.items.forEach((i) => { i.hasGps = gps.has(join(S.dir, i.name)); });
   renderList(); if (S.view === 'map') drawMap();
 }
-api.onProgress((d, t) => { if (!S.scanning) return; $('mapStatus').textContent = `正在扫描… ${d} / ${t}`; });
+try { if (window.api && api.onProgress) api.onProgress((d, t) => { if (!S.scanning) return; $('mapStatus').textContent = `正在扫描… ${d} / ${t}`; });
+else pmLog('预加载 API 不可用，按钮仍会绑定'); } catch (e) { pmLog(e); }
+
+function bindCritical() {
+  const hook = (id, ev, fn) => { const n = $(id); if (!n) { pmLog('缺少元素 #' + id); return; } n[ev] = fn; };
+  hook('pickDirBtn', 'onclick', () => { Promise.resolve(chooseDir()).catch((e) => { pmLog(e); alert('选择目录失败：' + ((e && e.message) || e)); }); });
+  hook('empty', 'onclick', () => { if (!S.dir) Promise.resolve(chooseDir()).catch((e) => pmLog(e)); });
+  hook('openBtn', 'onclick', () => { Promise.resolve(openCurrent()).catch((e) => pmLog(e)); });
+  hook('settingsBtn', 'onclick', () => { Promise.resolve(openSettings()).catch((e) => pmLog(e)); });
+  hook('vList', 'onclick', () => setView('list'));
+  hook('vMap', 'onclick', () => setView('map'));
+}
+try { bindCritical(); } catch (e) { pmLog(e); }
+
 
 function renderList() {
   const vis = new Set(pathsFiltered());
@@ -321,7 +345,7 @@ function initBatchMap() {
     batchMap = L.map('batchMap', { zoomControl: true }).setView([35, 105], 4);
     L.tileLayer('https://webrd0{s}.is.autonavi.com/appmaptile?lang=zh_cn&size=1&scale=1&style=8&x={x}&y={y}&z={z}', { subdomains: '1234', maxZoom: 18, attribution: '© 高德地图' }).addTo(batchMap);
     batchMap.on('click', (ev) => {
-      const [wgsLng, wgsLat] = api.gcjToWgs(ev.latlng.lng, ev.latlng.lat);
+      const [wgsLng, wgsLat] = gcjToWgs(ev.latlng.lng, ev.latlng.lat);
       $('batchLat').value = wgsLat.toFixed(6);
       $('batchLng').value = wgsLng.toFixed(6);
       placeBatchMarker(ev.latlng.lat, ev.latlng.lng);
@@ -337,7 +361,7 @@ function initBatchMap() {
 function syncBatchMarkerFromInputs() {
   const lat = parseFloat($('batchLat').value), lng = parseFloat($('batchLng').value);
   if (!Number.isFinite(lat) || !Number.isFinite(lng) || !batchMap) return;
-  const [gLng, gLat] = api.wgsToGcj(lng, lat);
+  const [gLng, gLat] = wgsToGcj(lng, lat);
   batchMap.setView([gLat, gLng], Math.max(batchMap.getZoom(), 10));
   placeBatchMarker(gLat, gLng);
 }
@@ -472,9 +496,24 @@ function renderModal() {
 $('pPrev').onclick = () => { mPage--; renderModal(); }; $('pNext').onclick = () => { mPage++; renderModal(); }; $('mClose').onclick = () => ($('modal').hidden = true);
 $('modal').onclick = (e) => { if (e.target.id === 'modal') $('modal').hidden = true; };
 
-(async () => {
-  const r = await api.init();
-  S.notesMode = r.notesMode || 'sidecar'; S.notesDir = r.notesDir || '';
-  if (r.lastDir) openDir(r.lastDir); else { $('curPath').textContent = '未选择目录'; $('empty').hidden = false; }
+try { bindCritical(); } catch (e) { pmLog(e); }
+(async function boot() {
+  try {
+    if (!window.api || !api.init) throw new Error('预加载 API 不可用');
+    const r = await api.init();
+    S.notesMode = r.notesMode || 'sidecar'; S.notesDir = r.notesDir || '';
+    window.__pmLastDir = r.lastDir || '';
+    if (r.lastDir) await openDir(r.lastDir);
+    else { $('curPath').textContent = '未选择目录'; $('empty').hidden = false; }
+  } catch (e) {
+    pmLog(e);
+    try {
+      $('empty').hidden = false;
+      $('empty').textContent = '启动时出错，请点击右上角「选择目录」重试';
+      if (!$('curPath').textContent) $('curPath').textContent = '未选择目录';
+    } catch { /* ignore */ }
+  } finally {
+    window.__pmReady = true;
+  }
 })();
 addEventListener('beforeunload', () => { if (saveTimer) persist(); });

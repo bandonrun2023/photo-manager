@@ -53,7 +53,7 @@ Windows 安装包里的可执行文件是 ASCII 名 `PhotoManager.exe`（避免 
 在 Windows 上：
 ```powershell
 npm install
-npm run dist:win     # 输出 release\图片管理器-Setup-1.0.4-x64.exe
+npm run dist:win     # 输出 release\图片管理器-Setup-1.0.5-x64.exe
 ```
 （也可在 Linux/macOS 上交叉构建，需要网络下载 Electron 与 NSIS。）
 
@@ -61,7 +61,7 @@ npm run dist:win     # 输出 release\图片管理器-Setup-1.0.4-x64.exe
 在 Apple 芯片 Mac 上：
 ```bash
 npm install
-npm run dist:mac     # 输出 release/图片管理器-1.0.4-arm64.dmg
+npm run dist:mac     # 输出 release/图片管理器-1.0.5-arm64.dmg
 ```
 代码全部跨平台（路径处理、回收站、图标均走 Electron API），无需改动。未签名的 dmg 首次打开需「右键 → 打开」；若要公证，需在 `build.mac` 加入 Apple 开发者证书配置。
 
@@ -70,3 +70,14 @@ npm run dist:mac     # 输出 release/图片管理器-1.0.4-arm64.dmg
 - 不支持视频；MVIMG（动态照片）按 JPEG 读取其 EXIF。
 - 地图底图使用高德公开栅格瓦片（无 Key），需联网；仅限个人使用。
 - 反向地理编码（坐标→地址）未内置，`address` 可手工填写。
+
+## 版本 1.0.5
+修复 1.0.4 启动后界面停在空状态、上次目录不恢复、「选择目录」无响应的问题。根因是预加载脚本在 Electron 默认 sandbox 下 `require('./gcj')` 失败，`window.api` 未注入，渲染脚本在绑定按钮之前抛错退出。现改为在页面中用 `<script src="gcj.js">` 加载坐标转换；预加载只 `require('electron')`。各段初始化加了防护，单个步骤失败不会让所有按钮失效。启动完成后设置 `window.__pmReady`。
+
+验证启动（不再只看进程是否还在）：
+```bash
+# 把诊断日志写到目录，窗口初始化后自动退出
+PM_DIAG=/tmp/pm-diag PM_DIAG_QUIT=1 npm start
+# 查看 /tmp/pm-diag/diag.json：ready 应为 true，errors 为空，hasApi / hasPickHandler 为 true
+```
+Windows 已安装包可用同样的环境变量（可再设 `PM_USER_DATA` 指向一份配置副本，避免改动常用目录下的缓存）。
