@@ -39,11 +39,13 @@ npm test           # 先 python3 test/make-images.py /tmp/pm-test/photos 生成�
 ```
 
 ## 打包
+Windows 安装包里的可执行文件是 ASCII 名 `PhotoManager.exe`（避免 NSIS 在中文进程名上误报「无法关闭」），桌面/开始菜单快捷方式和窗口标题仍是「图片管理器」。
+
 ### Windows x64 (NSIS 安装包)
 在 Windows 上：
 ```powershell
 npm install
-npm run dist:win     # 输出 release\图片管理器-Setup-1.0.0-x64.exe
+npm run dist:win     # 输出 release\图片管理器-Setup-1.0.1-x64.exe
 ```
 （也可在 Linux/macOS 上交叉构建，需要网络下载 Electron 与 NSIS。）
 
@@ -51,7 +53,7 @@ npm run dist:win     # 输出 release\图片管理器-Setup-1.0.0-x64.exe
 在 Apple 芯片 Mac 上：
 ```bash
 npm install
-npm run dist:mac     # 输出 release/图片管理器-1.0.0-arm64.dmg
+npm run dist:mac     # 输出 release/图片管理器-1.0.1-arm64.dmg
 ```
 代码全部跨平台（路径处理、回收站、图标均走 Electron API），无需改动。未签名的 dmg 首次打开需「右键 → 打开」；若要公证，需在 `build.mac` 加入 Apple 开发者证书配置。
 

@@ -1,7 +1,7 @@
 {
   "name": "photo-manager",
   "productName": "图片管理器",
-  "version": "1.0.0",
+  "version": "1.0.1",
   "description": "图片管理器：标签、笔记、位置以 Markdown 保存在本地",
   "main": "src/main.js",
   "author": "Hi Jack",
@@ -23,11 +23,48 @@
   "build": {
     "appId": "com.hijack.photomanager",
     "productName": "图片管理器",
-    "directories": { "output": "release" },
-    "files": ["src/**/*", "package.json", "node_modules/leaflet/dist/**/*", "node_modules/leaflet.markercluster/dist/**/*"],
+    "directories": {
+      "output": "release"
+    },
+    "files": [
+      "src/**/*",
+      "package.json",
+      "node_modules/leaflet/dist/**/*",
+      "node_modules/leaflet.markercluster/dist/**/*"
+    ],
     "artifactName": "图片管理器-Setup-${version}-${arch}.${ext}",
-    "win": { "target": [{ "target": "nsis", "arch": ["x64"] }], "signAndEditExecutable": false },
-    "nsis": { "oneClick": false, "allowToChangeInstallationDirectory": true, "perMachine": false, "createDesktopShortcut": true },
-    "mac": { "target": [{ "target": "dmg", "arch": ["arm64"] }], "category": "public.app-category.photography", "artifactName": "图片管理器-${version}-arm64.${ext}" }
+    "win": {
+      "target": [
+        {
+          "target": "nsis",
+          "arch": [
+            "x64"
+          ]
+        }
+      ],
+      "signAndEditExecutable": false,
+      "executableName": "PhotoManager"
+    },
+    "nsis": {
+      "oneClick": false,
+      "allowToChangeInstallationDirectory": true,
+      "perMachine": false,
+      "createDesktopShortcut": true,
+      "shortcutName": "图片管理器",
+      "uninstallDisplayName": "图片管理器",
+      "include": "build/installer.nsh"
+    },
+    "mac": {
+      "target": [
+        {
+          "target": "dmg",
+          "arch": [
+            "arm64"
+          ]
+        }
+      ],
+      "category": "public.app-category.photography",
+      "artifactName": "图片管理器-${version}-arm64.${ext}"
+    }
   }
 }
