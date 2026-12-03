@@ -16,11 +16,10 @@ main{flex:1;display:flex;min-height:0}
 #filterPanel{position:absolute;z-index:30;right:0;top:calc(100% + 6px);width:260px;background:#fff;border:1px solid #cfd4dc;border-radius:8px;padding:10px;box-shadow:0 6px 20px #0003;display:flex;flex-direction:column;gap:8px}
 #filterPanel[hidden]{display:none}.fl-title{font-weight:700}
 #fileList:focus{outline:none}
-#fileList li.sel{background:#d6e6ff;color:#222}
-#fileList li.cur{background:#2f7cf6;color:#fff}
+#fileList li.sel{background:#2f7cf6;color:#fff}
 #fileList{list-style:none;margin:0;padding:0;overflow-x:hidden;overflow-y:auto;flex:1}
 #fileList li{padding:7px 12px;cursor:pointer;border-bottom:1px solid #f2f2f2;font-size:13px;display:flex;justify-content:space-between;gap:6px;align-items:center;min-width:0}
-#fileList li:hover{background:#f0f4fb}#fileList li.sel:hover{background:#c5dbff}#fileList li.cur:hover{background:#1f6be4}
+#fileList li:hover{background:#f0f4fb}#fileList li.sel:hover{background:#1f6be4}
 #fileList li .name{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;min-width:0;flex:1}
 #fileList li .badge{opacity:.7;font-size:11px;white-space:nowrap;flex-shrink:0}
 #center{flex:1;display:flex;flex-direction:column;min-width:0;background:#222}
@@ -61,9 +60,3 @@ textarea{width:100%;height:200px;padding:8px;border:1px solid #cfd4dc;border-rad
 .popover[hidden]{display:none}
 .linkish{border:none;background:none;color:#2f7cf6;padding:0 0 0 8px;font-size:12px;text-decoration:underline}
 .linkish:hover{background:none;color:#1f5fd0}
-#batchDlg{position:fixed;inset:0;background:#0007;z-index:1000;display:flex;align-items:center;justify-content:center}
-#batchDlg[hidden]{display:none}
-.batch-box{width:min(640px,94vw);max-height:92vh;overflow:auto}
-#batchMap{height:240px;margin:8px 0;border-radius:8px;border:1px solid #cfd4dc;background:#eee}
-.batch-box .addtag label{display:flex;align-items:center;gap:6px;flex:1}
-.batch-box .addtag label input{flex:1;min-width:0;padding:6px;border:1px solid #cfd4dc;border-radius:6px}

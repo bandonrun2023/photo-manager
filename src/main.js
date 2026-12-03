@@ -89,7 +89,9 @@ function attachDiag(win) {
           curPath: (document.getElementById('curPath') && document.getElementById('curPath').textContent) || '',
           listCount: document.querySelectorAll('#fileList li').length,
           emptyHidden: !!(document.getElementById('empty') && document.getElementById('empty').hidden),
-          lastDir: window.__pmLastDir || ''
+          lastDir: window.__pmLastDir || '',
+          hasBatchUi: !!(document.getElementById('batchBtn') || document.getElementById('batchDlg') || document.getElementById('fmBatch')),
+          hasBatchApi: !!(window.api && window.api.batchEdit)
         })`);
         if (report && report.ready) break;
         await new Promise((r) => setTimeout(r, 250));
@@ -281,51 +283,6 @@ app.whenReady().then(() => {
     return { ok: true, path: v.path, name: v.name };
   });
 
-  ipcMain.handle('batch-edit', async (_e, files, opts) => {
-    files = (files || []).filter((f) => f && fs.existsSync(f));
-    if (!files.length) return { ok: false, error: '没有可编辑的照片' };
-    const tags = Array.isArray(opts && opts.tags) ? opts.tags.map(String).map((s) => s.trim()).filter(Boolean) : [];
-    const locMode = (opts && opts.locMode) || 'none'; // none | missing | overwrite
-    const hasLoc = locMode !== 'none' && opts && notes.num(opts.lat) != null && notes.num(opts.lng) != null;
-    const lat = hasLoc ? notes.num(opts.lat) : null;
-    const lng = hasLoc ? notes.num(opts.lng) : null;
-    const address = hasLoc ? String((opts && opts.address) || '').trim() : '';
-    if (hasLoc && (lat < -90 || lat > 90 || lng < -180 || lng > 180)) return { ok: false, error: '经纬度超出范围' };
-    if (hasLoc && locMode === 'overwrite') {
-      const already = files.filter((f) => !!locOf(f));
-      if (already.length) {
-        const r = await dialog.showMessageBox(win, { type: 'warning', buttons: ['取消', '覆盖'], defaultId: 0, cancelId: 0, title: '覆盖已有位置', message: `选中的照片中有 ${already.length} 张已有位置信息，确定要覆盖吗？`, detail: '只会改笔记文件里的位置，不会修改原始照片。' });
-        if (r.response !== 1) return { ok: false, cancelled: true };
-      }
-    }
-    for (const t of tags) if (!(cfg.knownTags || []).includes(t)) { cfg.knownTags = cfg.knownTags || []; cfg.knownTags.push(t); }
-    if (tags.length) saveCfg();
-    let tagged = 0, located = 0, skippedGps = 0;
-    for (const file of files) {
-      const old = notes.read(file);
-      let nextTags = old.tags || [];
-      if (tags.length) {
-        const s = new Set(nextTags);
-        tags.forEach((t) => s.add(t));
-        nextTags = [...s];
-        if (nextTags.length !== (old.tags || []).length) tagged++;
-      }
-      const meta = { ...old.meta };
-      if (hasLoc) {
-        const cur = locOf(file);
-        if (cur && locMode === 'missing') { skippedGps++; }
-        else {
-          meta.latitude = +lat.toFixed(6);
-          meta.longitude = +lng.toFixed(6);
-          meta.location_source = 'manual';
-          if (address) meta.address = address;
-          located++;
-        }
-      }
-      await notes.save(file, { tags: nextTags, note: old.note, meta }, trashFn);
-    }
-    return { ok: true, tagged, located, skippedGps, tags: cfg.knownTags || [] };
-  });
   ipcMain.handle('clear-manual-location', async (_e, file) => {
     if (!file || !fs.existsSync(file)) return { ok: false, error: '文件不存在' };
     const old = notes.read(file);

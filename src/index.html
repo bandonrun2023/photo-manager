@@ -19,7 +19,6 @@
     <div class="lhead">
       <div class="lrow">
         <button id="up">← 上一级</button>
-        <button id="batchBtn" hidden>批量编辑</button>
         <div class="filter-wrap">
           <button id="filterBtn">筛选</button>
           <div id="filterPanel" hidden>
@@ -93,28 +92,9 @@
   <button id="tmDeleteAll">从所有图片删除</button>
 </div>
 <div id="fileMenu" class="menu" hidden>
-  <button id="fmBatch">批量编辑</button>
   <button id="fmRename">重命名</button>
   <button id="fmReveal">在文件夹中显示</button>
 </div>
-<div id="batchDlg" hidden><div class="box batch-box">
-  <div class="mhead"><b id="batchTitle">批量编辑</b><button id="batchClose" type="button">×</button></div>
-  <h4>添加标签</h4>
-  <p class="muted">选中的标签会添加到所有已选照片（不会去掉它们已有的标签）。</p>
-  <div id="batchChips" class="chips"></div>
-  <div class="addtag"><input id="batchNewTag" placeholder="输入新标签..."><button id="batchAddTag" type="button" class="primary">+ 添加</button></div>
-  <h4>设置位置</h4>
-  <p class="muted">在地图上点击选点（高德底图，保存为 WGS84），或直接输入经纬度。只写入笔记文件，不会修改原始照片。</p>
-  <div class="addtag">
-    <label>纬度 <input id="batchLat" placeholder="如 39.9042"></label>
-    <label>经度 <input id="batchLng" placeholder="如 116.4074"></label>
-  </div>
-  <div class="addtag"><input id="batchAddr" placeholder="地址（可选）"></div>
-  <div id="batchMap"></div>
-  <label class="opt"><input type="radio" name="locmode" id="locMissing" value="missing" checked> 只填没有位置的照片</label>
-  <label class="opt"><input type="radio" name="locmode" id="locOverwrite" value="overwrite"> 覆盖已有位置</label>
-  <div class="set-actions"><button id="batchCancel" type="button">取消</button><button id="batchApply" type="button" class="primary">应用</button></div>
-</div></div>
 <script src="../node_modules/leaflet/dist/leaflet.js"></script>
 <script src="../node_modules/leaflet.markercluster/dist/leaflet.markercluster.js"></script>
 <script src="gcj.js"></script>

@@ -7,7 +7,7 @@ contextBridge.exposeInMainWorld('api', {
   scan: inv('scan'), del: inv('delete'), exportNotes: inv('export'),
   settings: inv('settings'), applySettings: inv('apply-settings'), deleteTag: inv('delete-tag'),
   openFile: inv('open-file'), reveal: inv('reveal'), rename: inv('rename'),
-  batchEdit: inv('batch-edit'), clearManualLocation: inv('clear-manual-location'),
+  clearManualLocation: inv('clear-manual-location'),
   onProgress: (cb) => ipcRenderer.on('scan-progress', (_e, d, t) => cb(d, t)),
   sep: process.platform === 'win32' ? '\\' : '/',
   isDev: !!process.env.PM_TEST,

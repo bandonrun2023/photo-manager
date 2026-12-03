@@ -163,7 +163,13 @@ async function trash(p) {
   const html = fs.readFileSync(path.join(__dirname, '../src/index.html'), 'utf8');
   assert.ok(html.includes('打开图片') && html.includes('选择目录') && html.includes('从这张图片移除') && html.includes('从所有图片删除'));
   assert.ok(html.includes('tagHelpBtn') && html.includes('id="tagHelp"') && !html.includes('hint muted'), 'tag help popover, no always-visible hint');
-  assert.ok(html.includes('batchDlg') && html.includes('批量编辑') && html.includes('清除手工位置') && html.includes('filter-wrap'));
+  assert.ok(html.includes('清除手工位置') && html.includes('filter-wrap'));
+  assert.ok(!html.includes('批量编辑') && !html.includes('batchDlg') && !html.includes('batchBtn') && !html.includes('fmBatch'), 'batch edit UI removed');
+  const mainSrc = fs.readFileSync(path.join(__dirname, '../src/main.js'), 'utf8');
+  const preSrc = fs.readFileSync(path.join(__dirname, '../src/preload.js'), 'utf8');
+  const rendSrc = fs.readFileSync(path.join(__dirname, '../src/renderer.js'), 'utf8');
+  assert.ok(!mainSrc.includes("handle('batch-edit'") && !preSrc.includes('batchEdit') && !rendSrc.includes('openBatch'), 'batch-edit IPC/UI code removed');
+  assert.ok(preSrc.includes('clearManualLocation') && rendSrc.includes('clearManualLocation'), 'single-photo clear manual location kept');
   assert.ok(css.includes('calc(100% + 6px)') && !css.includes('top:84px'), 'filter popover below button');
 
   // 手工位置写入 md 并覆盖读取

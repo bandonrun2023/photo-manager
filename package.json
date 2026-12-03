@@ -1,7 +1,7 @@
 {
   "name": "photo-manager",
   "productName": "图片管理器",
-  "version": "1.0.5",
+  "version": "1.0.6",
   "description": "图片管理器：标签、笔记、位置以 Markdown 保存在本地",
   "main": "src/main.js",
   "author": "Hi Jack",
