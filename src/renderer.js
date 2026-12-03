@@ -1,10 +1,11 @@
 const $ = (id) => document.getElementById(id);
-const S = { dir: '', items: [], tags: [], sel: null, view: 'list', filter: { tags: new Set(), note: false, gps: false }, points: [], map: null, cluster: null, scanned: '' };
+const S = { dir: '', items: [], tags: [], sel: null, view: 'list', filter: { tags: new Set(), note: false, gps: false }, points: [], map: null, cluster: null, scanned: '', notesMode: 'sidecar', notesDir: '' };
 const join = (d, n) => d + (d.endsWith(api.sep) ? '' : api.sep) + n;
 const full = (p) => 'pm://full/?p=' + encodeURIComponent(p);
 const thumb = (p) => 'pm://thumb/?p=' + encodeURIComponent(p);
 const dirOf = (p) => p.slice(0, Math.max(p.lastIndexOf('/'), p.lastIndexOf('\\')));
-let info = null, saveTimer = null;
+const typing = (el) => { const t = (el && el.tagName || '').toLowerCase(); return t === 'input' || t === 'textarea' || !!(el && el.isContentEditable); };
+let info = null, saveTimer = null, menuTag = null;
 
 function filtered() {
   const f = S.filter;
@@ -13,6 +14,7 @@ function filtered() {
 async function openDir(dir, keepSel) {
   S.dir = dir; const r = await api.list(dir);
   S.items = r.items; S.tags = r.tags; S.parent = r.parent; S.nDirs = r.dirs;
+  if (r.notesMode) S.notesMode = r.notesMode; if (r.notesDir != null) S.notesDir = r.notesDir;
   $('curPath').textContent = dir; $('dirPath').textContent = dir; $('dirPath').title = dir;
   $('empty').hidden = true; renderList();
   const fl = filtered(); if (!keepSel && fl.length) select(join(dir, fl[0].name)); else if (!fl.length) { $('big').hidden = true; $('empty').hidden = false; $('empty').textContent = '此目录没有图片'; }
@@ -24,7 +26,6 @@ async function scanDir(dir) {
   if (dir !== S.dir) return;
   S.points = r.points; S.scanned = dir;
   $('mapStatus').textContent = `扫描完成，找到 ${r.points.length} 张带位置的照片`;
-  // 刷新 hasGps
   const gps = new Set(r.points.map((p) => p.path)); S.items.forEach((i) => { i.hasGps = gps.has(join(S.dir, i.name)); });
   renderList(); if (S.view === 'map') drawMap();
 }
@@ -36,8 +37,9 @@ function renderList() {
   const frag = document.createDocumentFragment();
   fl.forEach((i) => {
     const li = document.createElement('li'); li.dataset.name = i.name;
-    li.innerHTML = '<span></span><span class="badge"></span>'; li.firstChild.textContent = i.name;
-    li.lastChild.textContent = (i.tags.length ? '🏷' : '') + (i.hasNote ? '📝' : '');
+    const name = document.createElement('span'); name.className = 'name'; name.textContent = i.name; name.title = i.name;
+    const badge = document.createElement('span'); badge.className = 'badge'; badge.textContent = (i.tags.length ? '🏷' : '') + (i.hasNote ? '📝' : '');
+    li.append(name, badge);
     if (S.sel === join(S.dir, i.name)) li.className = 'sel';
     frag.appendChild(li);
   });
@@ -55,7 +57,14 @@ function step(d) {
   const n = Math.min(fl.length - 1, Math.max(0, idx + d)); select(join(S.dir, fl[n].name));
 }
 $('prev').onclick = () => step(-1); $('next').onclick = () => step(1);
-addEventListener('keydown', (e) => { if (e.ctrlKey && e.key === 'ArrowLeft') step(-1); else if (e.ctrlKey && e.key === 'ArrowRight') step(1); });
+addEventListener('keydown', (e) => {
+  if (e.ctrlKey && e.key === 'ArrowLeft') { e.preventDefault(); step(-1); return; }
+  if (e.ctrlKey && e.key === 'ArrowRight') { e.preventDefault(); step(1); return; }
+  if (typing(e.target) || e.ctrlKey || e.altKey || e.metaKey) return;
+  if (!$('modal').hidden || !$('settings').hidden || !$('tagMenu').hidden) return;
+  if (e.key === 'ArrowUp') { e.preventDefault(); step(-1); }
+  else if (e.key === 'ArrowDown') { e.preventDefault(); step(1); }
+});
 
 async function select(p) {
   await flush();
@@ -76,18 +85,34 @@ async function select(p) {
 }
 function renderChips() {
   const box = $('tagChips'); box.innerHTML = ''; const all = new Set([...S.tags, ...(info ? info.tags : [])]);
-  all.forEach((t) => { const c = document.createElement('span'); c.className = 'chip' + (info && info.tags.includes(t) ? ' on' : ''); c.textContent = t;
-    c.onclick = () => { const i = info.tags.indexOf(t); if (i >= 0) info.tags.splice(i, 1); else info.tags.push(t); renderChips(); persist(true); }; box.appendChild(c); });
+  all.forEach((t) => {
+    const on = !!(info && info.tags.includes(t));
+    const c = document.createElement('span'); c.className = 'chip' + (on ? ' on' : ''); c.dataset.tag = t;
+    c.title = on ? '点击：取消当前照片的此标签' : '点击：为当前照片添加此标签';
+    const lab = document.createElement('span'); lab.textContent = t;
+    const x = document.createElement('button'); x.className = 'x'; x.type = 'button'; x.textContent = '×'; x.title = '从全部笔记中删除此标签';
+    x.onclick = (e) => { e.stopPropagation(); deleteTag(t); };
+    c.append(lab, x);
+    c.onclick = () => {
+      if (!info) return;
+      const i = info.tags.indexOf(t); if (i >= 0) info.tags.splice(i, 1); else info.tags.push(t);
+      renderChips(); persist();
+    };
+    c.oncontextmenu = (e) => { e.preventDefault(); openTagMenu(t, on, e.clientX, e.clientY); };
+    box.appendChild(c);
+  });
 }
-function addTag() { const t = $('newTag').value.trim(); if (!t || !info) return; if (!S.tags.includes(t)) S.tags.push(t); if (!info.tags.includes(t)) info.tags.push(t); $('newTag').value = ''; renderChips(); persist(true); }
+function addTag() { const t = $('newTag').value.trim(); if (!t || !info) return; if (!S.tags.includes(t)) S.tags.push(t); if (!info.tags.includes(t)) info.tags.push(t); $('newTag').value = ''; renderChips(); persist(); }
 $('addTag').onclick = addTag; $('newTag').onkeydown = (e) => e.key === 'Enter' && addTag();
 $('note').oninput = () => { info.note = $('note').value; clearTimeout(saveTimer); saveTimer = setTimeout(() => persist(), 600); };
 async function persist() {
   clearTimeout(saveTimer); saveTimer = null; if (!info) return;
-  await api.save(info.path, info.tags, info.note);
+  const r = await api.save(info.path, info.tags, info.note);
   const it = S.items.find((i) => join(S.dir, i.name) === info.path);
   if (it) { it.tags = [...info.tags]; it.hasNote = !!info.note.trim(); }
-  $('saved').textContent = '已保存到 .图片笔记/' + info.name + '.md'; renderList(); if (S.view === 'map') {}
+  if (r && r.trashed) $('saved').textContent = '笔记和标签已清空，已将 md 文件移到回收站';
+  else $('saved').textContent = '已保存到 ' + ((r && r.display) || ('.图片笔记/' + info.name + '.md'));
+  renderList();
 }
 async function flush() { if (saveTimer) await persist(); }
 $('del').onclick = async () => {
@@ -98,6 +123,38 @@ $('del').onclick = async () => {
   const nf = filtered(); if (nf.length) select(join(S.dir, nf[Math.min(idx, nf.length - 1)].name)); else { $('big').hidden = true; $('empty').hidden = false; $('empty').textContent = '没有图片了'; }
   if (S.view === 'map') drawMap();
 };
+
+async function deleteTag(tag) {
+  hideTagMenu(); await flush();
+  const r = await api.deleteTag(tag, S.dir);
+  if (!r || !r.ok) return;
+  S.tags = S.tags.filter((t) => t !== tag);
+  S.filter.tags.delete(tag);
+  S.items.forEach((i) => { i.tags = (i.tags || []).filter((t) => t !== tag); });
+  if (info) info.tags = info.tags.filter((t) => t !== tag);
+  if (S.dir) {
+    const list = await api.list(S.dir);
+    S.items = list.items; S.tags = list.tags;
+  }
+  renderChips(); renderFTags(); renderList();
+  $('saved').textContent = r.count ? `已从 ${r.count} 张照片中删除标签「${tag}」` : `已从标签列表中删除「${tag}」`;
+}
+
+function openTagMenu(tag, on, x, y) {
+  menuTag = tag;
+  $('tmToggle').textContent = on ? '取消当前照片的此标签' : '为当前照片添加此标签';
+  const m = $('tagMenu'); m.hidden = false;
+  m.style.left = Math.min(x, innerWidth - 200) + 'px';
+  m.style.top = Math.min(y, innerHeight - 90) + 'px';
+}
+function hideTagMenu() { $('tagMenu').hidden = true; menuTag = null; }
+$('tmToggle').onclick = () => {
+  const t = menuTag; hideTagMenu(); if (!t || !info) return;
+  const i = info.tags.indexOf(t); if (i >= 0) info.tags.splice(i, 1); else info.tags.push(t);
+  renderChips(); persist();
+};
+$('tmDelete').onclick = () => { const t = menuTag; if (t) deleteTag(t); };
+addEventListener('mousedown', (e) => { if (!$('tagMenu').hidden && !e.target.closest('#tagMenu')) hideTagMenu(); });
 
 // 筛选
 $('filterBtn').onclick = () => { $('filterPanel').hidden = !$('filterPanel').hidden; renderFTags(); };
@@ -122,6 +179,34 @@ $('mainBtn').onclick = async () => {
   if (r.ok) alert(`已导出 ${r.count} 张照片的笔记：\n${r.path}`);
 };
 $('empty').onclick = async () => { if (!S.dir) { const d = await api.pickDir(); if (d) openDir(d); } };
+
+// 设置
+async function openSettings() {
+  const s = await api.settings();
+  S.notesMode = s.notesMode || 'sidecar'; S.notesDir = s.notesDir || '';
+  $('locSidecar').checked = S.notesMode !== 'unified';
+  $('locUnified').checked = S.notesMode === 'unified';
+  $('notesDir').value = S.notesDir;
+  $('settings').hidden = false;
+}
+$('settingsBtn').onclick = () => openSettings();
+$('setClose').onclick = $('setCancel').onclick = () => { $('settings').hidden = true; };
+$('settings').onclick = (e) => { if (e.target.id === 'settings') $('settings').hidden = true; };
+$('pickNotesDir').onclick = async () => { const d = await api.pickDir(); if (d) { $('notesDir').value = d; $('locUnified').checked = true; } };
+$('setSave').onclick = async () => {
+  await flush();
+  const notesMode = $('locUnified').checked ? 'unified' : 'sidecar';
+  const notesDir = $('notesDir').value.trim();
+  if (notesMode === 'unified' && !notesDir) { alert('请先选择一个统一保存文件夹。'); return; }
+  const r = await api.applySettings({ notesMode, notesDir }, S.dir);
+  if (!r || r.cancelled) return;
+  if (r.error) { alert(r.error); return; }
+  $('settings').hidden = true;
+  S.notesMode = notesMode; S.notesDir = notesDir;
+  if (S.dir) await openDir(S.dir, true);
+  if (S.sel) await select(S.sel);
+  $('saved').textContent = r.moved ? `已改保存位置，并移动了 ${r.moved} 个笔记文件` : '已更新保存位置';
+};
 
 // 地图
 function drawMap() {
@@ -154,5 +239,9 @@ function renderModal() {
 $('pPrev').onclick = () => { mPage--; renderModal(); }; $('pNext').onclick = () => { mPage++; renderModal(); }; $('mClose').onclick = () => ($('modal').hidden = true);
 $('modal').onclick = (e) => { if (e.target.id === 'modal') $('modal').hidden = true; };
 
-(async () => { const r = await api.init(); if (r.lastDir) openDir(r.lastDir); else { $('curPath').textContent = '未选择目录'; $('empty').hidden = false; } })();
+(async () => {
+  const r = await api.init();
+  S.notesMode = r.notesMode || 'sidecar'; S.notesDir = r.notesDir || '';
+  if (r.lastDir) openDir(r.lastDir); else { $('curPath').textContent = '未选择目录'; $('empty').hidden = false; }
+})();
 addEventListener('beforeunload', () => { if (saveTimer) persist(); });

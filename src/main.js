@@ -5,10 +5,19 @@ const notes = require('./notes'), sc = require('./scanner'), { wgs84ToGcj02 } = 
 protocol.registerSchemesAsPrivileged([{ scheme: 'pm', privileges: { standard: true, secure: true, supportFetchAPI: true, stream: true } }]);
 if (process.env.PM_USER_DATA) app.setPath('userData', process.env.PM_USER_DATA);
 
-let win, cfgFile, cacheFile, cfg = { lastDir: '', knownTags: [] }, cache = {};
+let win, cfgFile, cacheFile, cfg = { lastDir: '', knownTags: [], notesMode: 'sidecar', notesDir: '' }, cache = {};
 const loadJson = (f, d) => { try { return JSON.parse(fs.readFileSync(f, 'utf8')); } catch { return d; } };
 const saveCfg = () => fs.writeFileSync(cfgFile, JSON.stringify(cfg));
 const saveCache = () => fs.writeFileSync(cacheFile, JSON.stringify(cache));
+const applyNotesCfg = () => notes.configure({ mode: cfg.notesMode === 'unified' && cfg.notesDir ? 'unified' : 'sidecar', unifiedDir: cfg.notesDir || '' });
+
+async function trashFn(p) {
+  const abs = path.resolve(p);
+  try { await shell.trashItem(abs); }
+  catch (e) {
+    try { fs.unlinkSync(abs); } catch (e2) { throw e; }
+  }
+}
 
 function createWindow() {
   win = new BrowserWindow({ width: 1400, height: 880, title: '图片管理器', autoHideMenuBar: true,
@@ -20,13 +29,15 @@ function createWindow() {
 app.whenReady().then(() => {
   cfgFile = path.join(app.getPath('userData'), 'config.json');
   cacheFile = path.join(app.getPath('userData'), 'scan-cache.json');
-  cfg = { ...cfg, ...loadJson(cfgFile, {}) }; cache = loadJson(cacheFile, {});
+  cfg = { lastDir: '', knownTags: [], notesMode: 'sidecar', notesDir: '', ...loadJson(cfgFile, {}) };
+  if (cfg.notesMode !== 'unified') cfg.notesMode = 'sidecar';
+  cache = loadJson(cacheFile, {});
+  applyNotesCfg();
   const thumbDir = path.join(app.getPath('userData'), 'thumbs'); fs.mkdirSync(thumbDir, { recursive: true });
 
   protocol.handle('pm', async (req) => {
     const u = new URL(req.url); const p = decodeURIComponent(u.searchParams.get('p') || '');
     if (u.hostname === 'full') return net.fetch(pathToFileURL(p).toString());
-    // thumb
     try {
       const st = fs.statSync(p);
       const key = crypto.createHash('md5').update(p + st.mtimeMs + st.size).digest('hex');
@@ -45,9 +56,19 @@ app.whenReady().then(() => {
     const n = notes.read(file); const c = cache[file] || {};
     return { path: file, name: path.basename(file), tags: n.tags, note: n.note, taken: c.taken || n.meta.taken || '', lat: c.lat ?? n.meta.latitude, lng: c.lng ?? n.meta.longitude, address: n.meta.address || '', camera: c.camera || n.meta.camera || '' };
   };
-  const knownTagsFrom = (files) => { const s = new Set(cfg.knownTags); for (const f of files) for (const t of notes.read(f).tags) s.add(t); return [...s]; };
+  const allTags = (dir, items) => {
+    const s = new Set(cfg.knownTags || []);
+    for (const t of notes.collectTags(dir)) s.add(t);
+    (items || []).forEach((i) => (i.tags || []).forEach((t) => s.add(t)));
+    return [...s];
+  };
 
-  ipcMain.handle('init', () => ({ lastDir: cfg.lastDir && fs.existsSync(cfg.lastDir) ? cfg.lastDir : '' }));
+  ipcMain.handle('init', () => ({
+    lastDir: cfg.lastDir && fs.existsSync(cfg.lastDir) ? cfg.lastDir : '',
+    notesMode: cfg.notesMode || 'sidecar',
+    notesDir: cfg.notesDir || '',
+  }));
+  ipcMain.handle('settings', () => ({ notesMode: cfg.notesMode || 'sidecar', notesDir: cfg.notesDir || '' }));
   ipcMain.handle('pick-dir', async () => { const r = await dialog.showOpenDialog(win, { properties: ['openDirectory'] }); return r.canceled ? '' : r.filePaths[0]; });
   ipcMain.handle('list', (_e, dir) => {
     cfg.lastDir = dir; saveCfg();
@@ -56,20 +77,19 @@ app.whenReady().then(() => {
       const f = path.join(dir, n); const m = notes.read(f); const c = cache[f];
       return { name: n, tags: m.tags, hasNote: !!m.note.trim(), hasGps: c ? c.lat !== undefined : null };
     });
-    const all = new Set(cfg.knownTags); items.forEach((i) => i.tags.forEach((t) => all.add(t)));
-    return { items, dirs: dirs.length, parent: path.dirname(dir) !== dir ? path.dirname(dir) : '', tags: [...all] };
+    return { items, dirs: dirs.length, parent: path.dirname(dir) !== dir ? path.dirname(dir) : '', tags: allTags(dir, items), notesMode: cfg.notesMode, notesDir: cfg.notesDir };
   });
   ipcMain.handle('info', async (_e, file) => {
     const c = cache[file];
     if (!c) { const st = fs.statSync(file); cache[file] = { m: st.mtimeMs, s: st.size, ...(await sc.readExif(file)) }; }
     return photoInfo(file);
   });
-  ipcMain.handle('save', (_e, file, tags, note) => {
+  ipcMain.handle('save', async (_e, file, tags, note) => {
     const old = notes.read(file); const i = photoInfo(file);
-    for (const t of tags) if (!cfg.knownTags.includes(t)) cfg.knownTags.push(t);
+    for (const t of tags) if (!(cfg.knownTags || []).includes(t)) { cfg.knownTags = cfg.knownTags || []; cfg.knownTags.push(t); }
     saveCfg();
-    notes.write(file, { tags, note, meta: { taken: i.taken, latitude: i.lat, longitude: i.lng, address: i.address || old.meta.address, camera: i.camera } });
-    return true;
+    const r = await notes.save(file, { tags, note, meta: { ...old.meta, taken: i.taken, latitude: i.lat, longitude: i.lng, address: i.address || old.meta.address, camera: i.camera } }, trashFn);
+    return { ok: true, trashed: r.trashed, display: r.display, path: r.path };
   });
   ipcMain.handle('scan', async (_e, root) => {
     const r = await sc.scan(root, cache, (d, t) => win && win.webContents.send('scan-progress', d, t));
@@ -82,7 +102,7 @@ app.whenReady().then(() => {
     const r = await dialog.showMessageBox(win, { type: 'warning', buttons: ['取消', '移到回收站'], defaultId: 0, cancelId: 0, title: '删除照片', message: '确定要删除这张照片吗？', detail: path.basename(file) + '\n照片将被移到回收站，可从回收站恢复。' });
     if (r.response !== 1) return false;
     await shell.trashItem(file);
-    const md = notes.mdPath(file); if (fs.existsSync(md)) await shell.trashItem(md);
+    const md = notes.findMd(file); if (md && fs.existsSync(md)) await trashFn(md);
     delete cache[file]; saveCache();
     return true;
   });
@@ -103,6 +123,53 @@ app.whenReady().then(() => {
     if (r.canceled) return { ok: false };
     fs.writeFileSync(r.filePath, parts.join('\n') + '\n', 'utf8');
     return { ok: true, path: r.filePath, count: n };
+  });
+  ipcMain.handle('delete-tag', async (_e, tag, dir) => {
+    const count = notes.countTag(dir, tag);
+    const r = await dialog.showMessageBox(win, {
+      type: 'warning', buttons: ['取消', '删除标签'], defaultId: 0, cancelId: 0, title: '删除标签',
+      message: `确定删除标签「${tag}」吗？`,
+      detail: count ? `将从当前笔记保存位置中的 ${count} 张照片里移除该标签，并从标签列表中删除。\n（默认模式下只影响当前文件夹的 .图片笔记；统一文件夹模式则影响该文件夹内全部笔记。）` : '当前保存位置没有照片使用此标签，将仅从标签列表中删除。',
+    });
+    if (r.response !== 1) return { ok: false, cancelled: true };
+    const changed = await notes.removeTag(dir, tag, trashFn);
+    cfg.knownTags = (cfg.knownTags || []).filter((t) => t !== tag);
+    saveCfg();
+    return { ok: true, count: changed };
+  });
+  ipcMain.handle('apply-settings', async (_e, next, openDir) => {
+    const mode = next.notesMode === 'unified' ? 'unified' : 'sidecar';
+    const notesDir = mode === 'unified' ? String(next.notesDir || '').trim() : '';
+    if (mode === 'unified' && (!notesDir || !fs.existsSync(notesDir))) {
+      return { ok: false, error: '请先选择一个已存在的统一保存文件夹。' };
+    }
+    const same = (cfg.notesMode || 'sidecar') === mode && (cfg.notesDir || '') === notesDir;
+    if (same) return { ok: true, moved: 0 };
+    const fromLabel = (cfg.notesMode === 'unified' && cfg.notesDir) ? cfg.notesDir : '各照片目录下的 .图片笔记';
+    const toLabel = mode === 'unified' ? notesDir : '各照片目录下的 .图片笔记';
+    let move = false;
+    if (openDir && fs.existsSync(openDir)) {
+      const planned = notes.planMove(openDir, mode, notesDir);
+      const msg = planned.length
+        ? { type: 'question', buttons: ['取消', '不移动（留在原处）', '移动并保存'], defaultId: 2, cancelId: 0,
+            title: '更改笔记保存位置',
+            message: `要将已有的 ${planned.length} 个笔记文件移动到新位置吗？`,
+            detail: `当前位置：${fromLabel}\n新位置：${toLabel}\n\n只处理当前打开文件夹里的笔记。若选择「不移动」，旧文件会留在原处，切换回来之前这里将看不到它们的标签和笔记。` }
+        : { type: 'info', buttons: ['取消', '保存'], defaultId: 1, cancelId: 0,
+            title: '更改笔记保存位置',
+            message: '当前打开的文件夹没有可移动的笔记文件。',
+            detail: `将改为保存到：${toLabel}\n之后新增的标签和笔记会写到新位置。` };
+      const r = await dialog.showMessageBox(win, msg);
+      if (r.response === 0) return { ok: false, cancelled: true };
+      move = planned.length > 0 && r.response === 2;
+    }
+    let moved = 0;
+    if (move) {
+      const r = await notes.moveTo(openDir, mode, notesDir, trashFn);
+      moved = r.moved;
+    }
+    cfg.notesMode = mode; cfg.notesDir = notesDir; saveCfg(); applyNotesCfg();
+    return { ok: true, moved };
   });
   ipcMain.handle('leaflet-base', () => pathToFileURL(path.join(__dirname, '..', 'node_modules')).toString());
   createWindow();

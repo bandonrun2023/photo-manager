@@ -7,7 +7,11 @@
 <header>
   <div class="brand">图片管理器</div>
   <div class="seg"><button id="vList" class="on">列表视图</button><button id="vMap">地图视图</button></div>
-  <div class="right"><button id="mainBtn" class="primary">导出笔记</button><span id="curPath" class="path"></span></div>
+  <div class="right">
+    <button id="settingsBtn" title="设置">⚙ 设置</button>
+    <button id="mainBtn" class="primary">导出笔记</button>
+    <span id="curPath" class="path"></span>
+  </div>
 </header>
 <main>
   <aside id="left">
@@ -27,7 +31,7 @@
   <section id="center">
     <div id="listView">
       <div id="stage"><img id="big" alt=""><div id="empty" class="muted">请点击右上角「选择目录」…</div></div>
-      <div class="nav"><button id="prev">← 上一张 (Ctrl+←)</button><span id="counter"></span><button id="next">下一张 (Ctrl+→) →</button></div>
+      <div class="nav"><button id="prev">← 上一张 (↑ / Ctrl+←)</button><span id="counter"></span><button id="next">下一张 (↓ / Ctrl+→) →</button></div>
     </div>
     <div id="mapView" hidden><div id="map"></div><div id="mapStatus">尚未扫描</div></div>
   </section>
@@ -39,7 +43,9 @@
       <div class="kv"><b>拍摄时间：</b><span id="iTime"></span></div>
       <div class="kv"><b>地点：</b><span id="iLoc"></span></div>
       <div class="kv" id="iCamRow"><b>相机：</b><span id="iCam"></span></div>
-      <h4>标签</h4><div id="tagChips" class="chips"></div>
+      <h4>标签</h4>
+      <div id="tagChips" class="chips"></div>
+      <div class="hint muted">点击蓝色标签可取消当前照片的该标签；悬停点 × 或右键可从全部笔记中删除该标签。</div>
       <div class="addtag"><input id="newTag" placeholder="输入新标签..."><button id="addTag" class="primary">+ 添加</button></div>
       <h4>笔记</h4><textarea id="note" placeholder="在这里写笔记..."></textarea>
       <div id="saved" class="muted"></div>
@@ -52,6 +58,22 @@
   <div id="grid"></div>
   <div class="pager"><button id="pPrev">« 上一页</button><span id="pNum"></span><button id="pNext">下一页 »</button></div>
 </div></div>
+<div id="settings" hidden><div class="box settings-box">
+  <div class="mhead"><b>设置</b><button id="setClose">×</button></div>
+  <h4>md 文件保存位置</h4>
+  <label class="opt"><input type="radio" name="mdloc" id="locSidecar" value="sidecar"> 默认：保存在每张照片所在目录的 <code>.图片笔记</code> 文件夹</label>
+  <label class="opt"><input type="radio" name="mdloc" id="locUnified" value="unified"> 统一文件夹：所有新增的标签和笔记都放到下面这个文件夹</label>
+  <div class="addtag">
+    <input id="notesDir" readonly placeholder="尚未选择文件夹">
+    <button id="pickNotesDir">选择文件夹…</button>
+  </div>
+  <p class="muted">统一文件夹中，文件名为「照片文件名.md」，并在文首用 <code>path</code> 字段记录照片的完整路径。若不同目录有同名照片，会自动加上短哈希后缀以免互相覆盖。</p>
+  <div class="set-actions"><button id="setCancel">取消</button><button id="setSave" class="primary">保存</button></div>
+</div></div>
+<div id="tagMenu" hidden>
+  <button id="tmToggle"></button>
+  <button id="tmDelete">删除标签…</button>
+</div>
 <script src="../node_modules/leaflet/dist/leaflet.js"></script>
 <script src="../node_modules/leaflet.markercluster/dist/leaflet.markercluster.js"></script>
 <script src="renderer.js"></script>

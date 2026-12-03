@@ -1,8 +1,36 @@
-// 每张照片一个 .md，存放在照片所在目录的 .图片笔记/ 下：<原文件名>.md
-const fs = require('fs'), path = require('path');
+// 每张照片一个 .md。两种保存位置：
+//   sidecar（默认）：<照片目录>/.图片笔记/<原文件名>.md
+//   unified：用户指定的统一文件夹；文件名为 <原文件名>.md，frontmatter 里用 path 记录照片绝对路径；
+//             若统一文件夹里已有同名但 path 不同的文件，则写成 <原文件名>.<8位哈希>.md
+const fs = require('fs'), path = require('path'), crypto = require('crypto');
+
 const SIDE = '.图片笔记';
-const mdPath = (photo) => path.join(path.dirname(photo), SIDE, path.basename(photo) + '.md');
+const AUTO_META = new Set(['file', 'path', 'taken', 'latitude', 'longitude', 'camera']);
 const q = (s) => JSON.stringify(String(s));
+
+let mode = 'sidecar'; // 'sidecar' | 'unified'
+let unifiedDir = '';
+let index = null; // Map pathKey(photo) -> md 绝对路径
+let indexDir = '';
+
+function configure(opts = {}) {
+  if (opts.mode === 'unified' || opts.mode === 'sidecar') mode = opts.mode;
+  if (opts.unifiedDir != null) unifiedDir = String(opts.unifiedDir || '');
+  index = null; indexDir = '';
+}
+function getConfig() { return { mode, unifiedDir }; }
+
+function pathKey(p) {
+  let n = path.normalize(String(p || ''));
+  if (process.platform === 'win32') n = n.replace(/\//g, '\\').toLowerCase();
+  return n;
+}
+function shortHash(p) { return crypto.createHash('md5').update(pathKey(p)).digest('hex').slice(0, 8); }
+function sidecarPath(photo) { return path.join(path.dirname(photo), SIDE, path.basename(photo) + '.md'); }
+function isUnder(file, root) {
+  const a = pathKey(file), b = pathKey(root);
+  return a === b || a.startsWith(b.endsWith(path.sep) ? b : b + (process.platform === 'win32' ? '\\' : path.sep));
+}
 
 function parse(text) {
   const out = { tags: [], note: '', meta: {} };
@@ -18,21 +46,219 @@ function parse(text) {
   out.note = m[2].replace(/^\r?\n/, '').replace(/\s+$/, '');
   return out;
 }
-function read(photo) {
-  try { return parse(fs.readFileSync(mdPath(photo), 'utf8')); } catch { return { tags: [], note: '', meta: {} }; }
-}
-// info: {tags, note, meta:{拍摄时间,经度,纬度,地点,相机...}}
-function write(photo, info) {
-  const empty = !info.tags.length && !info.note.trim();
-  const p = mdPath(photo);
-  if (empty && !fs.existsSync(p)) return;
-  const lines = ['---', 'file: ' + q(path.basename(photo))];
+
+function shouldKeep(info) {
+  if ((info.tags && info.tags.length) || (info.note && info.note.trim())) return true;
   const M = info.meta || {};
-  for (const k of ['taken', 'latitude', 'longitude', 'address', 'camera']) {
-    if (M[k] !== undefined && M[k] !== null && M[k] !== '') lines.push(k + ': ' + (typeof M[k] === 'number' ? M[k] : q(M[k])));
+  if (M.address !== undefined && M.address !== null && String(M.address).trim() !== '') return true;
+  for (const [k, v] of Object.entries(M)) {
+    if (AUTO_META.has(k) || k === 'address') continue;
+    if (v !== undefined && v !== null && String(v).trim() !== '') return true;
   }
-  lines.push('tags: ' + JSON.stringify(info.tags), '---', '', info.note.trim(), '');
-  fs.mkdirSync(path.dirname(p), { recursive: true });
-  fs.writeFileSync(p, lines.join('\n'), 'utf8');
+  return false;
 }
-module.exports = { SIDE, mdPath, parse, read, write };
+
+function buildIndex() {
+  index = new Map(); indexDir = unifiedDir;
+  if (!unifiedDir || !fs.existsSync(unifiedDir)) return;
+  let ents; try { ents = fs.readdirSync(unifiedDir); } catch { return; }
+  for (const name of ents) {
+    if (!name.toLowerCase().endsWith('.md')) continue;
+    const fp = path.join(unifiedDir, name);
+    try {
+      const p = parse(fs.readFileSync(fp, 'utf8')).meta.path;
+      if (p) index.set(pathKey(p), fp);
+    } catch { /* skip unreadable */ }
+  }
+}
+function ensureIndex() {
+  if (mode === 'unified' && unifiedDir && (index == null || indexDir !== unifiedDir)) buildIndex();
+}
+
+function findMd(photo) {
+  if (mode !== 'unified' || !unifiedDir) {
+    const p = sidecarPath(photo);
+    return fs.existsSync(p) ? p : null;
+  }
+  ensureIndex();
+  const hit = index.get(pathKey(photo));
+  if (hit && fs.existsSync(hit)) return hit;
+  const candidate = path.join(unifiedDir, path.basename(photo) + '.md');
+  if (fs.existsSync(candidate)) {
+    try {
+      const p = parse(fs.readFileSync(candidate, 'utf8')).meta.path;
+      if (!p || pathKey(p) === pathKey(photo)) return candidate;
+    } catch { return candidate; }
+  }
+  return null;
+}
+function allocMd(photo) {
+  const existing = findMd(photo);
+  if (existing) return existing;
+  if (mode !== 'unified' || !unifiedDir) return sidecarPath(photo);
+  const candidate = path.join(unifiedDir, path.basename(photo) + '.md');
+  if (!fs.existsSync(candidate)) return candidate;
+  return path.join(unifiedDir, path.basename(photo) + '.' + shortHash(photo) + '.md');
+}
+function mdPath(photo) { return findMd(photo) || allocMd(photo); }
+
+function read(photo) {
+  const p = findMd(photo);
+  if (!p) return { tags: [], note: '', meta: {} };
+  try { return parse(fs.readFileSync(p, 'utf8')); } catch { return { tags: [], note: '', meta: {} }; }
+}
+
+function render(photo, info) {
+  const lines = ['---', 'file: ' + q(path.basename(photo))];
+  if (mode === 'unified') lines.push('path: ' + q(photo));
+  const M = Object.assign({}, info.meta || {});
+  if (mode !== 'unified') delete M.path;
+  const order = ['taken', 'latitude', 'longitude', 'address', 'camera'];
+  const seen = new Set(['file', 'path', 'tags']);
+  for (const k of order) {
+    const v = M[k];
+    if (v !== undefined && v !== null && v !== '') lines.push(k + ': ' + (typeof v === 'number' ? v : q(v)));
+    seen.add(k);
+  }
+  for (const [k, v] of Object.entries(M)) {
+    if (seen.has(k) || v === undefined || v === null || v === '') continue;
+    lines.push(k + ': ' + (typeof v === 'number' ? v : q(v)));
+  }
+  lines.push('tags: ' + JSON.stringify(info.tags || []), '---', '', (info.note || '').trim(), '');
+  return lines.join('\n');
+}
+
+function remember(photo, md) {
+  if (mode === 'unified' && unifiedDir) {
+    ensureIndex();
+    index.set(pathKey(photo), md);
+  }
+}
+function forget(photo, md) {
+  if (index) {
+    if (photo) index.delete(pathKey(photo));
+    if (md) for (const [k, v] of index) if (v === md) index.delete(k);
+  }
+}
+
+async function removeFile(p, trashFn) {
+  if (!p || !fs.existsSync(p)) return;
+  if (trashFn) await trashFn(p);
+  else fs.unlinkSync(p);
+  if (fs.existsSync(p)) throw new Error('未能移除笔记文件：' + p);
+  const dir = path.dirname(p);
+  if (path.basename(dir) === SIDE) {
+    try { if (fs.readdirSync(dir).length === 0) fs.rmdirSync(dir); } catch { /* ignore */ }
+  }
+}
+
+async function save(photo, info, trashFn) {
+  const dest = allocMd(photo);
+  if (!shouldKeep(info)) {
+    const existing = findMd(photo);
+    if (existing) { await removeFile(existing, trashFn); forget(photo, existing); }
+    return { trashed: !!existing, path: existing || dest, display: displayOf(existing || dest) };
+  }
+  fs.mkdirSync(path.dirname(dest), { recursive: true });
+  fs.writeFileSync(dest, render(photo, info), 'utf8');
+  remember(photo, dest);
+  return { trashed: false, path: dest, display: displayOf(dest) };
+}
+
+function displayOf(md) {
+  if (!md) return '';
+  if (mode === 'unified') return path.join(path.basename(unifiedDir) || '统一文件夹', path.basename(md));
+  return path.join(SIDE, path.basename(md));
+}
+
+function listScope(openDir) {
+  const out = [];
+  if (mode === 'unified' && unifiedDir) {
+    ensureIndex();
+    const seen = new Set();
+    for (const [key, md] of index) {
+      if (!fs.existsSync(md) || seen.has(md)) continue;
+      seen.add(md);
+      try {
+        const data = parse(fs.readFileSync(md, 'utf8'));
+        const photo = data.meta.path || key;
+        out.push({ photo, md, data });
+      } catch { /* skip */ }
+    }
+    // 也扫一遍目录，收录尚未进索引的（例如缺 path 的文件）
+    try {
+      for (const name of fs.readdirSync(unifiedDir)) {
+        if (!name.toLowerCase().endsWith('.md')) continue;
+        const md = path.join(unifiedDir, name);
+        if (seen.has(md)) continue;
+        try { out.push({ photo: parse(fs.readFileSync(md, 'utf8')).meta.path || '', md, data: parse(fs.readFileSync(md, 'utf8')) }); } catch {}
+      }
+    } catch {}
+    return out;
+  }
+  if (!openDir) return out;
+  const dir = path.join(openDir, SIDE);
+  let ents; try { ents = fs.readdirSync(dir); } catch { return out; }
+  for (const name of ents) {
+    if (!name.toLowerCase().endsWith('.md')) continue;
+    const md = path.join(dir, name);
+    try {
+      const data = parse(fs.readFileSync(md, 'utf8'));
+      const photo = data.meta.path || path.join(openDir, name.replace(/\.md$/i, ''));
+      out.push({ photo, md, data });
+    } catch { /* skip */ }
+  }
+  return out;
+}
+
+function collectTags(openDir) {
+  const s = new Set();
+  for (const it of listScope(openDir)) (it.data.tags || []).forEach((t) => s.add(String(t)));
+  return [...s];
+}
+
+function countTag(openDir, tag) {
+  return listScope(openDir).filter((it) => (it.data.tags || []).includes(tag)).length;
+}
+
+async function removeTag(openDir, tag, trashFn) {
+  let changed = 0;
+  for (const it of listScope(openDir)) {
+    if (!(it.data.tags || []).includes(tag)) continue;
+    const tags = it.data.tags.filter((t) => t !== tag);
+    await save(it.photo, { tags, note: it.data.note, meta: it.data.meta }, trashFn);
+    changed++;
+  }
+  return changed;
+}
+
+function planMove(openDir, newMode, newDir) {
+  const items = listScope(openDir).filter((it) => {
+    if (!it.photo) return false;
+    if (!openDir) return true;
+    return isUnder(it.photo, openDir);
+  });
+  return items;
+}
+
+async function moveTo(openDir, newMode, newDir, trashFn) {
+  const items = planMove(openDir, newMode, newDir);
+  configure({ mode: newMode, unifiedDir: newDir || '' });
+  let moved = 0;
+  for (const it of items) {
+    const dest = allocMd(it.photo);
+    if (pathKey(dest) === pathKey(it.md)) { moved++; continue; }
+    fs.mkdirSync(path.dirname(dest), { recursive: true });
+    fs.writeFileSync(dest, render(it.photo, { tags: it.data.tags, note: it.data.note, meta: it.data.meta }), 'utf8');
+    remember(it.photo, dest);
+    if (fs.existsSync(it.md) && pathKey(it.md) !== pathKey(dest)) await removeFile(it.md, trashFn);
+    moved++;
+  }
+  return { moved, total: items.length };
+}
+
+module.exports = {
+  SIDE, parse, configure, getConfig, pathKey, shortHash, sidecarPath,
+  findMd, allocMd, mdPath, read, save, shouldKeep, render,
+  listScope, collectTags, countTag, removeTag, planMove, moveTo, displayOf,
+};
