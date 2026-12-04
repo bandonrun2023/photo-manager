@@ -2,7 +2,7 @@ const { app, BrowserWindow, ipcMain, dialog, shell, protocol, net, nativeImage, 
 const path = require('path'), fs = require('fs'), crypto = require('crypto'), { pathToFileURL } = require('url');
 const { execFile } = require('child_process');
 const notes = require('./notes'), sc = require('./scanner'), { wgs84ToGcj02 } = require('./gcj');
-const agentMod = require('./agent'), aiconfig = require('./aiconfig');
+const agentMod = require('./agent'), aiconfig = require('./aiconfig'), fops = require('./fileops');
 
 protocol.registerSchemesAsPrivileged([{ scheme: 'pm', privileges: { standard: true, secure: true, supportFetchAPI: true, stream: true } }]);
 if (process.env.PM_USER_DATA) app.setPath('userData', process.env.PM_USER_DATA);
@@ -22,22 +22,6 @@ async function trashFn(p) {
   }
 }
 
-
-function validateRename(oldPath, raw) {
-  const ext = path.extname(oldPath);
-  let stem = String(raw || '').trim();
-  if (!stem) return { error: '文件名不能为空' };
-  if (ext && stem.toLowerCase().endsWith(ext.toLowerCase())) stem = stem.slice(0, -ext.length);
-  if (!stem) return { error: '文件名不能为空' };
-  if (/[\\/:*?"<>|]/.test(stem) || /[\x00-\x1f]/.test(stem)) return { error: '文件名不能包含 \\ / : * ? " < > | 等字符' };
-  if (stem === '.' || stem === '..') return { error: '无效的文件名' };
-  if (/[. ]$/.test(stem)) return { error: '文件名不能以空格或点结尾' };
-  if (/^(con|prn|aux|nul|com[1-9]|lpt[1-9])$/i.test(stem)) return { error: '不能使用系统保留名称' };
-  const name = stem + ext;
-  const dest = path.join(path.dirname(oldPath), name);
-  if (notes.pathKey(dest) !== notes.pathKey(oldPath) && fs.existsSync(dest)) return { error: '已存在同名文件，未做修改' };
-  return { name, path: dest };
-}
 
 function execp(cmd, args) {
   return new Promise((resolve, reject) => execFile(cmd, args, { windowsHide: true }, (err) => err ? reject(err) : resolve()));
@@ -97,6 +81,13 @@ function attachDiag(win) {
           hasAgentUi: !!(document.getElementById('agentPanel') && document.getElementById('agentBtn') && document.getElementById('agentBtn').onclick && document.getElementById('agentInput') && document.getElementById('agentSend')),
           hasAgentApi: !!(window.api && window.api.agentSend && window.api.agentConfirm && window.api.aiGet && window.api.aiSet),
           hasAiSettings: !!(document.getElementById('aiBaseUrl') && document.getElementById('aiModel') && document.getElementById('aiKey') && document.getElementById('aiTemp')),
+          navUpText: (document.getElementById('up') && document.getElementById('up').textContent) || '',
+          hasNav: !!(document.getElementById('up') && document.getElementById('fwd')),
+          fwdDisabled: !!(document.getElementById('fwd') && document.getElementById('fwd').disabled),
+          hasCtxMenu: !!(document.getElementById('fmCopy') && document.getElementById('fmCut') && document.getElementById('fmPaste') && document.getElementById('fmRename') && document.getElementById('fmReveal')),
+          hasPasteApi: !!(window.api && window.api.fsPaste),
+          dirRows: document.querySelectorAll('#fileList li.dir').length,
+          nonImageRows: [...document.querySelectorAll('#fileList li.file')].filter((li) => !/\\.(jpe?g|png|gif|webp|bmp|heic|heif|tiff?|avif|apng)$/i.test(li.dataset.name || '')).length,
           hasRelinkUi: !!(document.getElementById('relinkDlg') && document.getElementById('relinkOk') && document.getElementById('notesMissingDlg') && document.getElementById('nmPick') && document.getElementById('relinkCheckBtn')),
           hasRelinkApi: !!(window.api && window.api.relinkScan && window.api.relinkApply && window.api.notesRelocate),
           notesMissing: !!window.__pmNotesMissing,
@@ -225,15 +216,17 @@ app.whenReady().then(() => {
   ipcMain.handle('settings', () => ({ notesMode: cfg.notesMode || 'sidecar', notesDir: cfg.notesDir || '' }));
   ipcMain.handle('pick-dir', async () => { const r = await dialog.showOpenDialog(win, { properties: ['openDirectory'] }); return r.canceled ? '' : r.filePaths[0]; });
   ipcMain.handle('list', (_e, dir) => {
+    let listing;
+    try { listing = sc.listDir(dir); } catch (e) { return { error: '无法打开文件夹：' + dir + '（' + ((e && e.message) || e) + '）' }; }
     cfg.lastDir = dir; saveCfg();
     const nst = notesState(dir);
     if (!nst.notesMissing && notes.getConfig().mode === 'unified') { notes.refreshIndex(); flushIndexCaches(); startBackfill(); }
-    const { files, dirs } = sc.listDir(dir);
+    const { files, dirs } = listing;
     const items = files.map((n) => {
       const f = path.join(dir, n); const m = notes.read(f); const c = cache[f];
       return { name: n, tags: m.tags, hasNote: !!m.note.trim(), hasGps: !!notes.effectiveLocation(m.meta, c || {}) };
     });
-    return { items, dirs: dirs.length, parent: path.dirname(dir) !== dir ? path.dirname(dir) : '', tags: allTags(dir, items), notesMode: cfg.notesMode, notesDir: cfg.notesDir, ...nst };
+    return { items, dirs: dirs.length, dirNames: dirs, parent: path.dirname(dir) !== dir ? path.dirname(dir) : '', tags: allTags(dir, items), notesMode: cfg.notesMode, notesDir: cfg.notesDir, ...nst };
   });
   ipcMain.handle('info', async (_e, file) => {
     const c = cache[file];
@@ -336,20 +329,47 @@ app.whenReady().then(() => {
 
   ipcMain.handle('open-file', (_e, file) => openInViewer(file));
   ipcMain.handle('reveal', (_e, file) => { if (file && fs.existsSync(file)) shell.showItemInFolder(file); return true; });
+  const moveCacheKeys = (oldP, newP, isDir) => {
+    for (const store of [cache, hashCache]) {
+      for (const k of Object.keys(store)) {
+        if (k === oldP) { store[newP] = store[k]; delete store[k]; }
+        else if (isDir && notes.isUnder(k, oldP)) { store[path.join(newP, path.relative(oldP, k))] = store[k]; delete store[k]; }
+      }
+    }
+    hashDirty = true; try { saveCache(); } catch { /* ignore */ }
+  };
   ipcMain.handle('rename', async (_e, oldPath, raw) => {
     if (!oldPath || !fs.existsSync(oldPath)) return { ok: false, error: '文件不存在' };
-    const v = validateRename(oldPath, raw);
+    const isDir = fops.isDirSync(oldPath);
+    const v = fops.validateName(oldPath, raw, isDir);
     if (v.error) return { ok: false, error: v.error };
-    if (notes.pathKey(v.path) === notes.pathKey(oldPath)) return { ok: true, path: oldPath, name: path.basename(oldPath), unchanged: true };
+    if (v.name === path.basename(oldPath)) return { ok: true, path: oldPath, name: path.basename(oldPath), unchanged: true, isDir };
     try { fs.renameSync(oldPath, v.path); }
     catch (e) { return { ok: false, error: '重命名失败：' + (e.message || e) }; }
-    try { notes.renamePhoto(oldPath, v.path); }
-    catch (e) {
+    let noteInfo = null;
+    try {
+      if (isDir) noteInfo = notes.relocateDir(oldPath, v.path);
+      else notes.renamePhoto(oldPath, v.path);
+    } catch (e) {
       try { fs.renameSync(v.path, oldPath); } catch { /* 尽力回滚 */ }
       return { ok: false, error: '笔记文件同步失败：' + (e.message || e) };
     }
-    if (cache[oldPath]) { cache[v.path] = cache[oldPath]; delete cache[oldPath]; saveCache(); }
-    return { ok: true, path: v.path, name: v.name };
+    moveCacheKeys(oldPath, v.path, isDir); flushIndexCaches();
+    return { ok: true, path: v.path, name: v.name, isDir, notes: noteInfo };
+  });
+  // 复制 / 剪切 + 粘贴（用户从右键菜单触发）。重名自动加 (2)，不覆盖；跨盘移动＝复制校验后把原件移到回收站。
+  ipcMain.handle('fs-paste', async (_e, src, op, destDir) => {
+    if (op !== 'copy' && op !== 'cut') return { ok: false, error: '未知操作' };
+    const isDir = fops.isDirSync(src);
+    const r = await fops.paste(src, destDir, op, { trashFn });
+    if (!r.ok || r.noop || op === 'copy') return { ...r, isDir };
+    let noteInfo = { updated: 0, skipped: [] };
+    try {
+      if (isDir) noteInfo = notes.relocateDir(src, r.newPath);
+      else { const x = notes.relocate(src, r.newPath); if (x.ok) noteInfo.updated = x.md ? 1 : 0; else noteInfo.skipped.push(x.error); }
+    } catch (e) { noteInfo.skipped.push('笔记同步出错：' + ((e && e.message) || e)); }
+    moveCacheKeys(src, r.newPath, isDir); flushIndexCaches();
+    return { ...r, isDir, notes: noteInfo };
   });
 
   ipcMain.handle('clear-manual-location', async (_e, file) => {

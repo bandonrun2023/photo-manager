@@ -16,6 +16,8 @@ const full = (p) => 'pm://full/?p=' + encodeURIComponent(p);
 const thumb = (p) => 'pm://thumb/?p=' + encodeURIComponent(p);
 const dirOf = (p) => p.slice(0, Math.max(p.lastIndexOf('/'), p.lastIndexOf('\\')));
 const typing = (el) => { const t = (el && el.tagName || '').toLowerCase(); return t === 'input' || t === 'textarea' || !!(el && el.isContentEditable); };
+S.fwd = []; S.dirNames = []; S.selDir = '';
+let clip = null, menuCtx = null;
 let info = null, saveTimer = null, menuTag = null, menuFile = null, renaming = false;
 
 function filtered() {
@@ -31,19 +33,31 @@ function updateCountLine() {
   $('filterBtn').classList.toggle('on', !!on);
   $('filterBtn').textContent = on ? '筛选 · 开' : '筛选';
 }
-async function openDir(dir, keepSel) {
-  S.dir = dir; const r = await api.list(dir);
-  S.items = r.items; S.tags = r.tags; S.parent = r.parent; S.nDirs = r.dirs;
+// nav: 'up' 记入前进历史；'fwd' 来自前进按钮；其他（双击进入、选择目录等）视为新导航，清空前进历史
+async function openDir(dir, keepSel, nav) {
+  const prev = S.dir; const r = await api.list(dir);
+  if (r && r.error) { alert(r.error); return false; }
+  if (dir !== prev) { if (nav === 'up') { if (prev) S.fwd.push(prev); } else if (nav !== 'fwd') S.fwd = []; S.selDir = ''; }
+  S.dir = dir;
+  S.items = r.items; S.tags = r.tags; S.parent = r.parent; S.nDirs = r.dirs; S.dirNames = r.dirNames || [];
   if (r.notesMode) S.notesMode = r.notesMode; if (r.notesDir != null) S.notesDir = r.notesDir;
   try { if (window.pmRelink) window.pmRelink.afterList(r, dir); } catch (e) { pmLog(e); }
   if (!keepSel) S.sel = null;
   $('curPath').textContent = dir; $('dirPath').textContent = dir; $('dirPath').title = dir;
   $('empty').hidden = true; renderList();
   const fl = filtered();
-  if (!keepSel && fl.length) select(join(dir, fl[0].name));
-  else if (!fl.length) { $('big').hidden = true; $('empty').hidden = false; $('empty').textContent = '此目录没有图片'; }
+  let selP = null;
+  if (!keepSel && fl.length) selP = select(join(dir, fl[0].name));
+  else if (!fl.length) { $('big').hidden = true; $('empty').hidden = false; $('empty').textContent = S.dirNames.length ? '此文件夹里没有图片（可双击左侧文件夹进入）' : '此目录没有图片'; }
   scanDir(dir);
+  if (selP) await selP;
+  return true;
 }
+// 导航串行执行：连点 ← ← 时第二次要等第一次完成，才能读到新的上一级
+let navChain = Promise.resolve();
+const queueNav = (fn) => (navChain = navChain.then(fn).catch((e) => pmLog(e)));
+const goUp = () => queueNav(async () => { if (S.parent) await openDir(S.parent, false, 'up'); });
+const goFwd = () => queueNav(async () => { const t = S.fwd.pop(); if (!t) return; await openDir(t, false, 'fwd'); renderList(); });
 async function scanDir(dir) {
   $('mapStatus').textContent = '正在扫描…';
   S.scanning = true; const r = await api.scan(dir); S.scanning = false;
@@ -71,31 +85,71 @@ try { bindCritical(); } catch (e) { pmLog(e); }
 function renderList() {
   const fl = filtered(); const ul = $('fileList'); ul.innerHTML = '';
   const frag = document.createDocumentFragment();
+  const mk = (cls, label, icon, key, val, full) => {
+    const li = document.createElement('li'); li.className = cls; li.dataset[key] = val;
+    const name = document.createElement('span'); name.className = 'name'; name.textContent = label; name.title = label;
+    const badge = document.createElement('span'); badge.className = 'badge'; badge.textContent = icon;
+    li.append(name, badge);
+    if (clip && clip.op === 'cut' && clip.path === full) li.classList.add('cut');
+    return li;
+  };
+  (S.dirNames || []).forEach((n) => { const p = join(S.dir, n); const li = mk('dir', n, '📁', 'dir', n, p); frag.appendChild(li); });
   fl.forEach((i) => {
     const p = join(S.dir, i.name);
-    const li = document.createElement('li'); li.dataset.name = i.name;
-    const name = document.createElement('span'); name.className = 'name'; name.textContent = i.name; name.title = i.name;
-    const badge = document.createElement('span'); badge.className = 'badge'; badge.textContent = (i.tags.length ? '🏷' : '') + (i.hasNote ? '📝' : '');
-    li.append(name, badge);
-    if (S.sel === p) li.className = 'sel';
+    const li = mk('file', i.name, (i.tags.length ? '🏷' : '') + (i.hasNote ? '📝' : ''), 'name', i.name, p);
     frag.appendChild(li);
   });
-  ul.appendChild(frag); $('up').disabled = !S.parent;
+  ul.appendChild(frag); markSel();
+  $('up').disabled = !S.parent; $('fwd').disabled = !S.fwd.length;
   updateCounter(); updateCountLine();
 }
-$('fileList').onclick = (e) => { if (e.target.closest('input.rename')) return; $('fileList').focus(); const li = e.target.closest('li'); if (li) select(join(S.dir, li.dataset.name)); };
-$('fileList').ondblclick = (e) => { if (e.target.closest('input.rename')) return; const li = e.target.closest('li'); if (li) openCurrent(join(S.dir, li.dataset.name)); };
-$('fileList').oncontextmenu = (e) => {
-  const li = e.target.closest('li'); if (!li || e.target.closest('input.rename')) return;
-  e.preventDefault(); hideMenus();
-  const p = join(S.dir, li.dataset.name);
-  if (S.sel !== p) select(p);
-  menuFile = p;
-  const m = $('fileMenu'); m.hidden = false;
-  m.style.left = Math.min(e.clientX, innerWidth - 200) + 'px';
-  m.style.top = Math.min(e.clientY, innerHeight - 90) + 'px';
+
+const rowPath = (li) => (li.dataset.dir !== undefined ? join(S.dir, li.dataset.dir) : join(S.dir, li.dataset.name));
+function markSel() {
+  const cur = S.selDir || S.sel;
+  document.querySelectorAll('#fileList li').forEach((li) => li.classList.toggle('sel', !!cur && rowPath(li) === cur));
+}
+const rowsOf = () => [...(S.dirNames || []).map((n) => ({ dir: true, path: join(S.dir, n) })), ...filtered().map((i) => ({ dir: false, path: join(S.dir, i.name) }))];
+function setSelDir(p) { S.selDir = p; markSel(); const li = [...document.querySelectorAll('#fileList li.dir')].find((x) => rowPath(x) === p); if (li) li.scrollIntoView({ block: 'nearest' }); }
+// ↑↓：在「文件夹 + 图片」整个列表里移动；落在文件夹上只高亮，落在图片上显示预览
+function moveRow(d) {
+  const rows = rowsOf(); if (!rows.length) return;
+  const cur = S.selDir || S.sel; let idx = cur ? rows.findIndex((r) => r.path === cur) : -1;
+  if (idx < 0) idx = d > 0 ? -1 : rows.length;
+  const n = Math.min(rows.length - 1, Math.max(0, idx + d)); const t = rows[n];
+  if (t.dir) setSelDir(t.path); else select(t.path);
+}
+function enterDir(p) { return openDir(p); }
+$('fileList').onclick = (e) => {
+  if (e.target.closest('input.rename')) return; $('fileList').focus(); const li = e.target.closest('li'); if (!li) return;
+  if (li.classList.contains('dir')) setSelDir(rowPath(li)); else select(rowPath(li));
 };
-$('up').onclick = () => S.parent && openDir(S.parent);
+$('fileList').ondblclick = (e) => {
+  if (e.target.closest('input.rename')) return; const li = e.target.closest('li'); if (!li) return;
+  if (li.classList.contains('dir')) enterDir(rowPath(li)); else openCurrent(rowPath(li));
+};
+// 右键：文件夹 / 图片 / 空白处
+$('fileList').oncontextmenu = (e) => {
+  if (e.target.closest('input.rename')) return;
+  e.preventDefault(); hideMenus();
+  const li = e.target.closest('li'); let ctx;
+  if (!li) ctx = { kind: 'blank', path: S.dir };
+  else if (li.classList.contains('dir')) { ctx = { kind: 'dir', path: rowPath(li) }; setSelDir(ctx.path); }
+  else { ctx = { kind: 'file', path: rowPath(li) }; if (S.sel !== ctx.path || S.selDir) { S.selDir = ''; select(ctx.path); } }
+  showFileMenu(ctx, e.clientX, e.clientY);
+};
+function showFileMenu(ctx, x, y) {
+  menuCtx = ctx; menuFile = ctx.kind === 'blank' ? null : ctx.path;
+  const m = $('fileMenu'); const blank = ctx.kind === 'blank';
+  $('fmCopy').hidden = $('fmCut').hidden = $('fmRename').hidden = blank;
+  $('fmReveal').hidden = ctx.kind !== 'file';
+  $('fmPaste').hidden = false; $('fmPaste').disabled = !clip;
+  m.hidden = false;
+  m.style.left = Math.min(x, innerWidth - 200) + 'px';
+  m.style.top = Math.min(y, innerHeight - 190) + 'px';
+}
+$('up').onclick = () => goUp();
+$('fwd').onclick = () => goFwd();
 function updateCounter() {
   const fl = filtered(); const idx = S.sel ? fl.findIndex((i) => join(S.dir, i.name) === S.sel) : -1;
   $('counter').textContent = fl.length ? `${idx + 1} / ${fl.length}` : '';
@@ -114,21 +168,34 @@ addEventListener('keydown', (e) => {
   }
   if (e.ctrlKey && e.key === 'ArrowLeft') { e.preventDefault(); step(-1); return; }
   if (e.ctrlKey && e.key === 'ArrowRight') { e.preventDefault(); step(1); return; }
+  const blocked = () => !$('modal').hidden || !$('settings').hidden || !$('relinkDlg').hidden || !$('notesMissingDlg').hidden || !$('tagMenu').hidden || !$('fileMenu').hidden || renaming;
+  if (e.altKey && !e.ctrlKey && !typing(e.target) && !blocked()) {
+    if (e.key === 'ArrowLeft') { e.preventDefault(); goUp(); return; }
+    if (e.key === 'ArrowRight') { e.preventDefault(); goFwd(); return; }
+    if (e.key === 'ArrowUp') { e.preventDefault(); goUp(); return; }
+  }
+  if ((e.ctrlKey || e.metaKey) && !e.altKey && !typing(e.target) && !blocked() && /^[cxv]$/i.test(e.key) && !(window.getSelection && String(window.getSelection()).length)) {
+    const k = e.key.toLowerCase(); const cur = S.selDir || S.sel;
+    if (k === 'v') { e.preventDefault(); pasteInto(S.selDir && clip && clip.path !== S.selDir ? S.selDir : S.dir); }
+    else if (cur) { e.preventDefault(); setClip(k === 'x' ? 'cut' : 'copy', cur, !!S.selDir); }
+    return;
+  }
   if (typing(e.target) || e.ctrlKey || e.altKey || e.metaKey) return;
-  if (!$('modal').hidden || !$('settings').hidden || !$('tagMenu').hidden || !$('fileMenu').hidden || renaming) return;
-  if (e.key === 'ArrowUp') { e.preventDefault(); step(-1); }
-  else if (e.key === 'ArrowDown') { e.preventDefault(); step(1); }
+  if (blocked()) return;
+  if (e.key === 'ArrowUp') { e.preventDefault(); moveRow(-1); }
+  else if (e.key === 'ArrowDown') { e.preventDefault(); moveRow(1); }
+  else if (e.key === 'Enter' && S.selDir) { e.preventDefault(); enterDir(S.selDir); }
+  else if (e.key === 'Backspace') { e.preventDefault(); goUp(); }
+  else if (e.key === 'F2') { const cur = S.selDir || S.sel; if (cur) { e.preventDefault(); startRename(cur); } }
 });
 
 async function select(p) {
   await flush();
-  S.sel = p; const d = dirOf(p);
+  S.sel = p; S.selDir = ''; const d = dirOf(p);
   if (d !== S.dir && S.view === 'list') { return openDir(d, true).then(() => select(p)); }
   $('big').hidden = false; $('big').src = full(p); $('empty').hidden = true;
-  document.querySelectorAll('#fileList li').forEach((li) => {
-    li.className = join(S.dir, li.dataset.name) === p ? 'sel' : '';
-  });
-  const li = [...document.querySelectorAll('#fileList li')].find((x) => join(S.dir, x.dataset.name) === p);
+  markSel();
+  const li = [...document.querySelectorAll('#fileList li.file')].find((x) => rowPath(x) === p);
   if (li) li.scrollIntoView({ block: 'nearest' });
   updateCounter(); updateCountLine();
   info = await api.info(p); if (S.sel !== p) return;
@@ -255,7 +322,43 @@ async function openCurrent(p) {
 }
 $('openBtn').onclick = () => openCurrent();
 
+$('fmCopy').onclick = () => { const c = menuCtx; hideMenus(); if (c && c.kind !== 'blank') setClip('copy', c.path, c.kind === 'dir'); };
+$('fmCut').onclick = () => { const c = menuCtx; hideMenus(); if (c && c.kind !== 'blank') setClip('cut', c.path, c.kind === 'dir'); };
+$('fmPaste').onclick = () => { const c = menuCtx; hideMenus(); if (c && clip) pasteInto(c.kind === 'dir' ? c.path : S.dir); };
 $('fmRename').onclick = () => { const p = menuFile; hideMenus(); if (p) startRename(p); };
+const baseOf = (p) => p.slice(Math.max(p.lastIndexOf('/'), p.lastIndexOf('\\')) + 1);
+function setClip(op, p, isDir) {
+  clip = { op, path: p, name: baseOf(p), isDir };
+  $('saved').textContent = (op === 'cut' ? '已剪切：' : '已复制：') + clip.name + '（在目标文件夹里右键选择「粘贴」）';
+  renderList();
+}
+// 粘贴到 destDir。重名自动改名不覆盖；跨盘移动由主进程复制校验后把原件移到回收站。
+async function pasteInto(destDir) {
+  if (!clip) { $('saved').textContent = '剪贴板是空的：先对文件夹或图片选择「复制」或「剪切」'; return; }
+  if (!destDir) return;
+  await flush();
+  const c = clip; let r;
+  try { r = await api.fsPaste(c.path, c.op, destDir); } catch (e) { alert('粘贴失败：' + ((e && e.message) || e)); return; }
+  if (!r || !r.ok) {
+    alert((r && r.error) || '粘贴失败');
+    if (r && r.partial && S.dir) await openDir(S.dir, true);
+    return;
+  }
+  if (r.noop) { $('saved').textContent = r.message || '无需移动'; return; }
+  const cut = c.op === 'cut'; if (cut) clip = null;
+  if (cut && S.sel === c.path) { S.sel = null; info = null; $('infoBody').hidden = true; $('noSel').hidden = false; }
+  const where = baseOf(destDir) || destDir;
+  let msg = (cut ? '已移动到「' : '已复制到「') + where + '」：' + r.name;
+  if (r.renamed) msg += '（同名项已存在，已自动改名，未覆盖）';
+  if (r.notes && r.notes.updated) msg += `；同步更新了 ${r.notes.updated} 个笔记`;
+  if (!cut && !r.isDir) msg += '（副本不带笔记）';
+  if (r.crossDevice) msg += '；原件已移到回收站';
+  const warns = (r.notes && r.notes.skipped) || [];
+  await openDir(S.dir, !(cut && !S.sel));
+  if (dirOf(r.newPath) === S.dir) { if (r.isDir) setSelDir(r.newPath); else await select(r.newPath); }
+  $('saved').textContent = msg;
+  if (warns.length) alert('有 ' + warns.length + ' 个笔记没有同步：\n' + warns.slice(0, 5).join('\n'));
+}
 $('fmReveal').onclick = () => { const p = menuFile; hideMenus(); if (p) api.reveal(p); };
 addEventListener('mousedown', (e) => {
   if (!$('filterPanel').hidden && !e.target.closest('.filter-wrap')) closeFilter();
@@ -276,12 +379,13 @@ $('clearLoc').onclick = async () => {
 
 async function startRename(filePath) {
   await flush();
-  if (S.sel !== filePath) await select(filePath);
-  const li = [...document.querySelectorAll('#fileList li')].find((x) => join(S.dir, x.dataset.name) === filePath);
+  let li = [...document.querySelectorAll('#fileList li')].find((x) => rowPath(x) === filePath);
+  if (li && li.classList.contains('file') && S.sel !== filePath) { await select(filePath); li = [...document.querySelectorAll('#fileList li')].find((x) => rowPath(x) === filePath); }
   if (!li) return;
+  const isDir = li.classList.contains('dir');
   const span = li.querySelector('.name'); if (!span) return;
   const oldName = span.textContent;
-  const dot = oldName.lastIndexOf('.'); const stem = dot > 0 ? oldName.slice(0, dot) : oldName;
+  const dot = oldName.lastIndexOf('.'); const stem = isDir ? oldName : (dot > 0 ? oldName.slice(0, dot) : oldName);
   const input = document.createElement('input'); input.className = 'rename'; input.value = stem;
   span.replaceWith(input); renaming = true; input.focus(); input.select();
   let done = false;
@@ -293,7 +397,8 @@ async function startRename(filePath) {
     const r = await api.rename(filePath, raw);
     if (!r.ok) { alert(r.error || '重命名失败'); input.replaceWith(span); return; }
     if (r.unchanged) { input.replaceWith(span); return; }
-    applyRenamed(filePath, r.path, r.name);
+    if (isDir) { S.selDir = ''; await openDir(S.dir, true); setSelDir(r.path); $('saved').textContent = '已重命名文件夹' + (r.notes && r.notes.updated ? `，同步更新了 ${r.notes.updated} 个笔记` : ''); }
+    else applyRenamed(filePath, r.path, r.name);
   };
   input.onkeydown = (e) => { e.stopPropagation(); if (e.key === 'Enter') { e.preventDefault(); finish(); } else if (e.key === 'Escape') { e.preventDefault(); cancel(); } };
   input.onblur = () => finish();

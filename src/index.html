@@ -20,7 +20,7 @@
   <aside id="left">
     <div class="lhead">
       <div class="lrow">
-        <button id="up">← 上一级</button>
+        <button id="up" title="返回上一层文件夹（Alt+←）" aria-label="返回上一层">←</button><button id="fwd" title="前进到下一层（Alt+→）" aria-label="前进" disabled>→</button>
         <div class="filter-wrap">
           <button id="filterBtn">筛选</button>
           <div id="filterPanel" hidden>
@@ -133,6 +133,9 @@
   <button id="tmDeleteAll">从所有图片删除</button>
 </div>
 <div id="fileMenu" class="menu" hidden>
+  <button id="fmCopy">复制</button>
+  <button id="fmCut">剪切</button>
+  <button id="fmPaste">粘贴</button>
   <button id="fmRename">重命名</button>
   <button id="fmReveal">在文件夹中显示</button>
 </div>

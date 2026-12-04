@@ -94,3 +94,9 @@ textarea{width:100%;height:200px;padding:8px;border:1px solid #cfd4dc;border-rad
 .rl-item .why{color:#888}
 .rl-item label{display:flex;gap:6px;align-items:flex-start}
 .rl-item button{margin-top:4px}
+
+#up,#fwd{min-width:34px;font-size:16px;line-height:1;padding:4px 10px}
+#up:disabled,#fwd:disabled{opacity:.4;cursor:default}
+#fileList li.dir .name{font-weight:600}
+#fileList li.cut{opacity:.5}
+.menu button:disabled{color:#aaa}

@@ -510,11 +510,64 @@ function suggestNotesDirs(oldDir, nearDir, name = '图片笔记') {
   return out;
 }
 
+
+// ───────────── 应用内移动 / 重命名 / 粘贴后同步笔记（1.2.0）─────────────
+const derivedMd = (mdBase, photoBase) => mdBase === photoBase + '.md' || (mdBase.startsWith(photoBase + '.') && /^\.[0-9a-f]{8}\.md$/i.test(mdBase.slice(photoBase.length)));
+
+// 单张照片：旧路径 → 新路径（照片已经在磁盘上完成移动/改名）。只改 md 的 path/file，
+// 若 md 文件名由旧照片名派生则一并改名；绝不覆盖已有 md。
+function relocate(oldPhoto, newPhoto) {
+  if (pathKey(oldPhoto) === pathKey(newPhoto) && path.basename(oldPhoto) === path.basename(newPhoto)) return { ok: true, md: null };
+  if (mode !== 'unified' || !unifiedDir) {
+    const from = sidecarPath(oldPhoto); if (!fs.existsSync(from)) return { ok: true, md: null };
+    const to = sidecarPath(newPhoto);
+    if (pathKey(from) === pathKey(to)) return { ok: true, md: to };
+    if (fs.existsSync(to) && pathKey(to) !== pathKey(from)) return { ok: false, skipped: true, error: '目标位置已有同名笔记：' + to };
+    fs.mkdirSync(path.dirname(to), { recursive: true }); fs.renameSync(from, to);
+    const d = path.dirname(from);
+    if (path.basename(d) === SIDE) { try { if (fs.readdirSync(d).length === 0) fs.rmdirSync(d); } catch { /* ignore */ } }
+    return { ok: true, md: to };
+  }
+  if (!unifiedUsable()) return { ok: false, skipped: true, error: '统一笔记文件夹不可用，笔记未同步' };
+  const md = findMd(oldPhoto); if (!md) return { ok: true, md: null };
+  const other = findMd(newPhoto);
+  if (other && other !== md) return { ok: false, skipped: true, error: '目标路径已有一份笔记，未覆盖：' + newPhoto };
+  const text = fs.readFileSync(md, 'utf8');
+  const next = fpr.patchFrontmatter(text, { file: fpr.q(path.basename(newPhoto)), path: fpr.q(newPhoto) });
+  let dest = md;
+  const ob = path.basename(oldPhoto), nb = path.basename(newPhoto), mb = path.basename(md);
+  if (ob !== nb && derivedMd(mb, ob)) {
+    dest = path.join(path.dirname(md), nb + '.md');
+    if (fs.existsSync(dest) && pathKey(dest) !== pathKey(md)) dest = path.join(path.dirname(md), nb + '.' + shortHash(newPhoto) + '.md');
+  }
+  const tmp = md + '.tmp-' + process.pid;
+  fs.writeFileSync(tmp, next, 'utf8'); fs.renameSync(tmp, md);
+  if (pathKey(dest) !== pathKey(md)) { fs.renameSync(md, dest); }
+  forget(oldPhoto, md); reindexOne(dest);
+  return { ok: true, md: dest };
+}
+
+// 文件夹被移动/改名（已在磁盘上完成）：统一模式下递归更新所有位于旧文件夹下的笔记。sidecar 模式的 md 随文件夹一起走，无需处理。
+function relocateDir(oldDir, newDir) {
+  const res = { updated: 0, skipped: [] };
+  if (mode !== 'unified' || !unifiedUsable()) return res;
+  refreshIndex();
+  const todo = [...recs.values()].filter((r) => r.path && isUnder(r.path, oldDir) && pathKey(r.path) !== pathKey(oldDir));
+  for (const r of todo) {
+    const rel = path.relative(path.resolve(oldDir), path.resolve(r.path));
+    const np = path.join(newDir, rel);
+    try { const x = relocate(r.path, np); if (x.ok) { if (x.md) res.updated++; } else res.skipped.push(x.error); }
+    catch (e) { res.skipped.push(String((e && e.message) || e)); }
+  }
+  return res;
+}
+
 module.exports = {
   takeMd, SIDE, parse, configure, getConfig, pathKey, shortHash, sidecarPath,
   findMd, allocMd, mdPath, read, save, shouldKeep, render,
   listScope, collectTags, countTag, removeTag, planMove, moveTo, displayOf,
   renamePhoto, effectiveLocation, num,
+  relocate, relocateDir, isUnder,
   setMdCache, takeMdCacheIfDirty, notesDirMissing, refreshIndex, findRelinks, applyRelinks, backfillFingerprints,
   fingerprintOf: (f) => fpr.fastHashSync(f), suggestNotesDirs, looksLikeNotesDir, countMd, NotesDirMissing,
 };

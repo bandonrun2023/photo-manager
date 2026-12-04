@@ -1,14 +1,16 @@
 const fs = require('fs'), path = require('path');
 const exifr = require('exifr');
 const { SIDE } = require('./notes');
-const IMG = new Set(['.jpg', '.jpeg', '.png', '.gif', '.webp', '.bmp', '.heic', '.heif', '.tif', '.tiff']);
+const IMG = new Set(['.jpg', '.jpeg', '.png', '.gif', '.webp', '.bmp', '.heic', '.heif', '.tif', '.tiff', '.avif', '.apng']);
 const isImg = (n) => IMG.has(path.extname(n).toLowerCase());
+// 文件夹窗口里不显示的目录：点开头（如 .图片笔记）、Windows 系统目录
+const hiddenName = (n) => n.startsWith('.') || n.startsWith('$') || n === 'System Volume Information';
 const natural = new Intl.Collator('zh-CN', { numeric: true });
 
 function listDir(dir) {
   const files = [], dirs = [];
   for (const e of fs.readdirSync(dir, { withFileTypes: true })) {
-    if (e.name.startsWith('.')) continue;
+    if (hiddenName(e.name)) continue;
     if (e.isDirectory()) dirs.push(e.name);
     else if (e.isFile() && isImg(e.name)) files.push(e.name);
   }
@@ -58,4 +60,4 @@ async function scan(root, cache, onProgress) {
   onProgress && onProgress(all.length, all.length);
   return { all, changed: pending };
 }
-module.exports = { listDir, scan, readExif, isImg, walk };
+module.exports = { hiddenName, listDir, scan, readExif, isImg, walk };
